@@ -1,0 +1,61 @@
+// Point-in-time check of the mechanical extrapolation models (research/valuation.js).
+//   node --env-file=functions/.env scripts/valuation-backtest.mjs [TICKER ...]
+// Origin: the day a 10-K was filed, using only facts filed up to that day.
+// Horizon: the following fiscal year's revenue. Actual growth = both years as stated in the
+// NEXT 10-K (same basis). Error = (1 + predicted growth) / (1 + actual growth) - 1.
+import { createRequire } from 'node:module';
+import { getJson } from '../functions/src/sec-gateway.js';
+import { resolveCik } from '../functions/src/sec/company.js';
+import { analyzeFacts, annuals, durationFacts } from '../functions/src/sec/financials.js';
+
+const V = createRequire(import.meta.url)('../research/valuation.js');
+const DEFAULT = ['NVDA', 'AVGO', 'PLTR', 'APP', 'SOFI', 'CRDO', 'RKLB',           // the owner's holdings
+  'AMD', 'CRM', 'NOW', 'NFLX', 'META', 'TSLA', 'SHOP', 'TTD', 'DDOG', 'CRWD', 'NET', 'SNOW', // growth that mostly lasted
+  'ZM', 'PTON', 'ROKU', 'SNAP', 'PINS', 'TDOC', 'ETSY', 'TWLO'];                   // growth that stalled
+const KEEP = [0.5, 0.6, 0.7, 0.8, 0.9, 1];
+const tickers = process.argv.length > 2 ? process.argv.slice(2) : DEFAULT;
+
+const asOf = (cf, day) => ({ ...cf, facts: { 'us-gaap': Object.fromEntries(Object.entries(cf.facts['us-gaap']).map(([tag, t]) =>
+  [tag, { units: Object.fromEntries(Object.entries(t.units).map(([u, l]) => [u, l.filter(f => f.filed <= day)])) }])) } });
+
+const rows = [];
+for (const t of tickers) {
+  let cf;
+  try { cf = await getJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${(await resolveCik(t)).cik}.json`); }
+  catch { console.log(t, '取得できず除外'); continue; }
+  if (!cf.facts?.['us-gaap']) { console.log(t, 'US-GAAPの提出がなく除外'); continue; }
+  const years = annuals(durationFacts(cf, 'revenue'));
+  let n = 0;
+  for (let i = 0; i + 1 < years.length; i++) {
+    const filedIn = years[i].src.versions.find(v => v.form === '10-K');
+    const nextFirst = years[i + 1].src.versions.find(v => v.form === '10-K');
+    const comparative = nextFirst && years[i].src.versions.find(v => v.accn === nextFirst.accn);
+    if (!filedIn || !comparative || (Date.parse(years[i + 1].end) - Date.parse(years[i].end)) / 864e5 > 380) continue;
+    const fin = analyzeFacts(asOf(cf, filedIn.filed));
+    const input = { annual: fin.annual, quarters: fin.quarters.map(q => ({ end: q.end, revenue: q.revenue, basis: q.provenance.basis })) };
+    const r = V.extrapolate(input);
+    if (r.reason || r.fiscalYear !== r.baseFiscalYear + 1 || fin.annual.at(-1).end !== years[i].end) continue;
+    const actual = nextFirst.val / comparative.val;
+    const err = g => (Number.isFinite(g) ? (1 + g) / actual - 1 : null);
+    const e = Object.fromEntries('ABCEG'.split('').map(m => [m, err(r.models[m].growth)]));
+    for (const k of KEEP) e['F' + k] = err(r.growth === null ? null : r.growth * k);
+    rows.push({ t, end: years[i].end, growth: r.growth, actual: actual - 1, e });
+    n++;
+  }
+  console.log(t, n + '年度');
+}
+
+const stats = list => {
+  const s = list.map(Math.abs).sort((a, b) => a - b), n = s.length, p = v => (v * 100).toFixed(1).padStart(7);
+  return `${String(n).padStart(4)}${p(s.reduce((a, b) => a + b, 0) / n)}${p(s[Math.floor(n / 2)])}${p(s[Math.floor(n * 0.9)])}${p(list.reduce((a, b) => a + b, 0) / n)}`;
+};
+function report(title, list) {
+  // The same sample for every model, so that the averages are comparable.
+  const common = list.filter(r => Object.values(r.e).every(v => v !== null));
+  console.log(`\n${title}（${new Set(common.map(r => r.t)).size}社・${common.length}年度）\nモデル   件数 平均誤差 中央値 90%点 偏り（%、+は過大予測）`);
+  if (common.length) for (const m of Object.keys(common[0].e)) console.log(m.padEnd(6), stats(common.map(r => r.e[m])));
+}
+report('全体', rows);
+report('基準年の成長率が30%以上', rows.filter(r => r.growth >= 0.3));
+const mine = new Set(DEFAULT.slice(0, 7));
+report('保有銘柄のみ', rows.filter(r => mine.has(r.t)));
