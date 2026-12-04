@@ -56,6 +56,26 @@ test('splits are detected from re-filed share counts and applied once', async ()
   assert.deepEqual(facts.map(f => f.val), [1, 1]);
 });
 
+// Official split history (Massive reference data, checked 2026-12-05). Splits before 2021 predate these filings.
+const OFFICIAL_SPLITS = { NVDA: [['2021-07-20', 4], ['2024-06-10', 10]], AVGO: [['2024-07-15', 10]],
+  PLTR: [], APP: [], SOFI: [], CRDO: [], RKLB: [], SPCX: [] };
+test('detected splits equal the official history; the new scale starts with the next 10-Q', async () => {
+  for (const [t, official] of Object.entries(OFFICIAL_SPLITS)) {
+    const got = (await run(t)).splits;
+    assert.deepEqual(got.map(s => s.ratio), official.map(([, ratio]) => ratio), t);
+    got.forEach((s, i) => {
+      const days = (Date.parse(s.from) - Date.parse(official[i][0])) / 864e5;
+      assert.ok(days >= 0 && days <= 100, `${t} ${s.from}`);
+    });
+  }
+});
+
+test('APP: discontinued operations are kept apart from continuing net income', async () => {
+  const q = at(await run('APP'), '2025-03-31');
+  assert.equal(M(q.netIncome), 576.4);
+  assert.equal(M(q.netIncomeContinuing), 723.5);
+});
+
 test('APP: growth never spans the restated and original bases', async () => {
   const app = await run('APP');
   assert.ok(app.quarters.every(q => q.revenue > 0));       // 2023 Q4 was -488 before V0
