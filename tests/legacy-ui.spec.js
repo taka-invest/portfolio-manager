@@ -73,3 +73,19 @@ test('Portfolio Manager embeds the legacy pages on their routes (lazy iframe)', 
   await page.evaluate(() => { location.hash = '#screener'; });   // works on PC and mobile (drawer closed)
   await expect(page.locator('#screener iframe.pm-legacy-frame')).toHaveAttribute('src', 'research/screener.html');
 });
+
+test('bank-type company: judgment is "not applicable" without buy/sell scores; consensus EPS basis is shown', async ({ page }) => {
+  await setup(page);
+  await page.route('**/api/analyze*', route => route.fulfill({ status: 200, json: { ...JSON.parse(fx('legacy-analyze-PLTR.json')), ticker: 'SOFI',
+    isFinancial: true, companyPhase: 'financial',
+    judgment: { notApplicable: true, judgment: '判定対象外', judgmentEmoji: '🏦', bullScore: null, bearScore: null, bullRatio: null, signals: [] },
+    outlook: { next: null, epsHistory: [], epsBasis: { status: 'estimated', basis: 'GAAP', compared: 4, same: 4 } } } }));
+  await page.goto('/research/index.html');
+  const input = page.locator('input[type=text]').first();
+  await input.fill('SOFI');
+  await input.press('Enter');
+  await expect(page.locator('#pm-eps-basis')).toContainText('GAAPと推定');
+  const panel = page.locator('#tabcontent-judgment');
+  await expect(panel).toContainText('判定対象外');
+  await expect(panel).not.toContainText('null');
+});

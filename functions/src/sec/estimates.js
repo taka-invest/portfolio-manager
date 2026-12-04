@@ -41,3 +41,26 @@ export async function earningsOutlook(ticker, { fetchJson = getJson, apiKey = pr
   if (errors.length) out.error = errors.length === 2 ? 'アナリスト予想を取得できませんでした' : '一部の予想データを取得できませんでした';
   return out;
 }
+
+/**
+ * Is the provider's EPS on a GAAP basis? Its past "actual" EPS is compared with GAAP diluted
+ * EPS filed with the SEC (`quarters`: [{end, eps}]). Matching numbers are only evidence, so
+ * the result is 'estimated' or 'unknown'; 'confirmed' needs a documented source, which no
+ * current provider gives. The provider labels a quarter with the calendar quarter end,
+ * 0-75 days after the fiscal quarter end.
+ */
+export function estimateBasis(epsHistory, quarters) {
+  const pairs = (epsHistory ?? []).map(h => {
+    const q = (quarters ?? []).find(x => {
+      const days = (Date.parse(h.period) - Date.parse(x.end)) / 86400000;
+      return days >= -5 && days <= 80;
+    });
+    return [num(h.epsActual), num(q?.eps)];
+  }).filter(([a, b]) => a !== null && b !== null);
+  const same = pairs.filter(([a, b]) => Math.abs(a - b) <= 0.011).length;
+  const out = { status: 'unknown', basis: null, compared: pairs.length, same };
+  if (pairs.length < 3) return out;
+  if (same === pairs.length) return { ...out, status: 'estimated', basis: 'GAAP' };
+  if (same <= pairs.length - 3) return { ...out, status: 'estimated', basis: 'Non-GAAP' };
+  return out;
+}

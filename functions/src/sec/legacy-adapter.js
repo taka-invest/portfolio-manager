@@ -7,19 +7,17 @@
 //   * annual series: one row per fiscal year (legacy kept 10-K comparatives as duplicates)
 // The legacy derived metrics (opLeverage, rof40, signals, signalScore, …) are still
 // computed by the unchanged legacy code from these rows.
-import { factsForTags, quarters, annuals, yearAgo } from './financials.js';
+import { factsForTags, isNetInterestReporter, netIncomeFacts, epsData, comparable, quarters, annuals, yearAgo } from './financials.js';
 
 const M = 1_000_000;
 const finite = v => typeof v === 'number' && Number.isFinite(v);
 
-const REV = ['RevenueFromContractWithCustomerExcludingAssessedTax', 'Revenues', 'SalesRevenueNet', 'SalesRevenueGoodsNet', 'RevenueFromContractWithCustomerIncludingAssessedTax'];
+const REV = ['RevenuesNetOfInterestExpense', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'Revenues', 'SalesRevenueNet', 'SalesRevenueGoodsNet', 'RevenueFromContractWithCustomerIncludingAssessedTax'];
 const COGS = ['CostOfRevenue', 'CostOfGoodsAndServicesSold', 'CostOfGoodsAndServices', 'CostOfSales', 'CostOfGoodsSold'];
 const OP = ['OperatingIncomeLoss'];
 const AMORT = ['AmortizationOfIntangibleAssets', 'FiniteLivedIntangibleAssetsAmortizationExpense', 'AcquiredFiniteLivedIntangibleAssetsAmortizationExpense'];
-const NI = ['NetIncomeLoss', 'ProfitLoss', 'NetIncomeLossAvailableToCommonStockholdersBasic'];
 const SGA = ['SellingGeneralAndAdministrativeExpense', 'GeneralAndAdministrativeExpense'];
 const RD = ['ResearchAndDevelopmentExpense', 'ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost'];
-const EPS = ['EarningsPerShareDiluted', 'EarningsPerShareBasic'];
 const ISS = ['ProceedsFromIssuanceOfCommonStock', 'ProceedsFromIssuanceOfCommonStockUnderStockOptionPlans'];
 const BB = ['PaymentsForRepurchaseOfCommonStock'];
 
@@ -30,8 +28,8 @@ export function quarterLabel(endDate) {
 }
 
 /** Annual flow rows, newest first, legacy item shape ({end,val,form,fp,fy,filed}). */
-function annualFlows(cf, tags, n = 6) {
-  return annuals(factsForTags(cf, tags)).reverse().slice(0, n)
+function annualFlows(facts, n = 6) {
+  return annuals(facts).reverse().slice(0, n)
     .map(a => ({ end: a.end, val: a.val, start: a.start, form: a.src.form, fp: a.src.fp, fy: a.src.fy, filed: a.src.filed }));
 }
 
@@ -52,10 +50,12 @@ function annualInstants(cf, tags, n = 6, unit = 'USD') {
 /** Corrected replacement for the data-extraction half of legacy getFinancials(). */
 export function legacyBase(cf) {
   const gaap = cf?.facts?.['us-gaap'] ?? {};
-  const q = (tags, unit = 'USD', additive = true) =>
-    quarters(factsForTags(cf, tags, unit), { additive, q4Approx: !additive });
-  const revQ = q(REV), cogsQ = q(COGS), opQ = q(OP), amortQ = q(AMORT), sgaQ = q(SGA), rdQ = q(RD), niQ = q(NI);
-  const epsQ = q(EPS, 'USD/shares', false);
+  const q = tags => quarters(factsForTags(cf, tags));
+  const flows = tags => annualFlows(factsForTags(cf, tags));
+  const bank = isNetInterestReporter(cf); // a bank has no cost of revenue
+  const revQ = q(REV), cogsQ = bank ? [] : q(COGS), opQ = q(OP), amortQ = q(AMORT), sgaQ = q(SGA), rdQ = q(RD);
+  const netIncome = netIncomeFacts(cf), niQ = quarters(netIncome);
+  const perShare = epsData(cf), epsQ = perShare.eps;
   const at = (series, end) => series.find(x => x.end === end) ?? null;
 
   const recent = revQ.slice(-16).reverse(); // newest first, like legacy
@@ -72,8 +72,8 @@ export function legacyBase(cf) {
     const adjOpMargin = (adjOpM !== null && r.val > 0) ? +(adjOpM / r.val * 100).toFixed(1) : null;
     // QoQ: immediately preceding quarter by date; YoY: same quarter one year earlier by date.
     const i = revQ.findIndex(x => x.end === end);
-    const prevR = i > 0 && (Date.parse(end) - Date.parse(revQ[i - 1].end)) / 864e5 <= 100 ? revQ[i - 1] : null;
-    const prev4R = yearAgo(revQ, end);
+    const prevR = i > 0 && (Date.parse(end) - Date.parse(revQ[i - 1].end)) / 864e5 <= 100 && comparable(r, revQ[i - 1]) ? revQ[i - 1] : null;
+    const yearBack = yearAgo(revQ, end), prev4R = comparable(r, yearBack) ? yearBack : null;
     const revQoQ = prevR && prevR.val ? (r.val / prevR.val - 1) * 100 : null;
     const revYoY = prev4R && prev4R.val > 0 ? (r.val / prev4R.val - 1) * 100 : null;
     const sgaE = at(sgaQ, end), rdE = at(rdQ, end);
@@ -86,7 +86,7 @@ export function legacyBase(cf) {
     const epsE = at(epsQ, end), niE = at(niQ, end);
     const epsQ_ = epsE ? +Number(epsE.val).toFixed(4) : null;
     const netIncM = niE ? +(niE.val / M).toFixed(2) : null;
-    const eps4 = prev4R ? at(epsQ, prev4R.end) : null;
+    const eps4 = yearAgo(epsQ, end);
     const epsYoY = (epsQ_ !== null && eps4) ? +(epsQ_ - eps4.val).toFixed(4) : null;
     return { end, label: quarterLabel(end), revM, cogsM, opM, costRatio, opMargin, adjOpMargin, amortM,
       revQoQ, revYoY, sgaM, rdM, grossProfitM, grossMargin, opExM, opExRatio,
@@ -95,15 +95,17 @@ export function legacyBase(cf) {
 
   const sharesRaw = (gaap.CommonStockSharesOutstanding?.units?.shares ?? []).slice().sort((a, b) => b.end.localeCompare(a.end));
   return {
-    revA: annualFlows(cf, REV), cogsA: annualFlows(cf, COGS), opA: annualFlows(cf, OP), netIncA: annualFlows(cf, NI),
+    netInterestReporter: bank,
+    revA: flows(REV), cogsA: bank ? [] : flows(COGS), opA: flows(OP), netIncA: annualFlows(netIncome),
     cashA: annualInstants(cf, ['CashAndCashEquivalentsAtCarryingValue', 'CashCashEquivalentsAndShortTermInvestments', 'CashAndCashEquivalentsAndShortTermInvestments'], 4),
     debtA: annualInstants(cf, ['LongTermDebt', 'LongTermDebtNoncurrent', 'LongTermDebtCurrent'], 4),
     eqA: annualInstants(cf, ['StockholdersEquity', 'StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest'], 6),
-    issA: annualFlows(cf, ISS), bbA: annualFlows(cf, BB),
+    issA: flows(ISS), bbA: flows(BB),
     apicA: annualInstants(cf, ['AdditionalPaidInCapital', 'AdditionalPaidInCapitalCommonStock'], 4),
     reA: annualInstants(cf, ['RetainedEarningsAccumulatedDeficit'], 4),
     sharesLatest: sharesRaw[0]?.val ?? null,
     sharesAnnual: annualInstants(cf, ['CommonStockSharesOutstanding'], 6, 'shares'),
+    ttmEps: baseTrend.length ? perShare.ttmEps(baseTrend[0].end) : null,
     baseTrend
   };
 }
