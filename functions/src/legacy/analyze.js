@@ -9,7 +9,7 @@
 
 import { getJson } from '../sec-gateway.js';
 import { legacyBase } from '../sec/legacy-adapter.js';
-import { earningsOutlook } from '../sec/estimates.js';
+import { earningsOutlook, estimateBasis } from '../sec/estimates.js';
 import { latestGuidance } from '../sec/guidance.js';
 import { finnhubQuote } from '../sec/providers.js';
 const fetchJson = url => getJson(url);
@@ -47,7 +47,7 @@ async function getFinancials(cik) {
   // filing per period, date-matched YoY/QoQ, one row per fiscal year. Everything
   // below (signals, scores, valuation) is the unchanged legacy logic.
   const { revA, cogsA, opA, netIncA, cashA, debtA, eqA, issA, bbA, apicA, reA,
-    sharesLatest, sharesAnnual, baseTrend } = legacyBase(data);
+    sharesLatest, sharesAnnual, ttmEps, baseTrend, netInterestReporter } = legacyBase(data);
 
   // --- 参入シグナル / 派生指標を追加 ---
   const trend = baseTrend.map((q, i) => {
@@ -163,7 +163,7 @@ async function getFinancials(cik) {
       ? q.opExRatio < prevQ.opExRatio : null;
   }
 
-  return { revA, cogsA, opA, netIncA, cashA, debtA, eqA, issA, bbA, apicA, reA, sharesLatest, sharesAnnual, trend };
+  return { revA, cogsA, opA, netIncA, cashA, debtA, eqA, issA, bbA, apicA, reA, sharesLatest, sharesAnnual, ttmEps, trend, netInterestReporter };
 }
 
 // ── 4a. Yahoo Finance アナリスト予想データ ──────────
@@ -729,11 +729,8 @@ function masyaCalc(fin, mkt, ticker) {
     ? mkt.sharesOutstanding / 1_000_000
     : (fin.sharesLatest ? fin.sharesLatest / 1_000_000 : null);
 
-  // TTM EPS（直近4四半期合計）
-  const ttmEpsArr = (fin.trend ?? []).slice(0, 4)
-    .map(q => q.epsQ).filter(e => e !== null);
-  const ttmEps = ttmEpsArr.length === 4
-    ? +ttmEpsArr.reduce((a, b) => a + b, 0).toFixed(4) : null;
+  // TTM EPS（会計年度末は通期、それ以外は4四半期合計。Q4の開示値がない企業は推定。../sec/financials.js epsData）
+  const ttmEps = fin.ttmEps ? +fin.ttmEps.val.toFixed(4) : null;
 
   // ── TTM財務指標（直近4四半期合算）── 年次データのタイムラグを補正
   const ttm4Q  = (fin.trend ?? []).slice(0, 4);
@@ -750,7 +747,7 @@ function masyaCalc(fin, mkt, ticker) {
   const prevOpOk   = _ok(prev4Q, 'opM');
   // TTM原価率・TTM営業利益率・TTM売上成長率
   const ttmCostRatio   = (ttmRevOk && ttmCogsSum > 0 && ttmRevSum > 0) ? ttmCogsSum / ttmRevSum : null;
-  const ttmOpMarginPct = (ttmRevOk && ttmRevSum > 0) ? +(ttmOpSum / ttmRevSum * 100).toFixed(1) : null;
+  const ttmOpMarginPct = (ttmRevOk && _ok(ttm4Q, 'opM') && ttmRevSum > 0) ? +(ttmOpSum / ttmRevSum * 100).toFixed(1) : null;
   const ttmRevGrowth   = (ttmRevOk && prevRevOk && prevRevSum > 0)
     ? Math.max(-100, Math.min(2000, (ttmRevSum / prevRevSum - 1) * 100)) : null;
   // 投資判断に使う「実効値」: TTM優先、なければ年次
@@ -839,7 +836,7 @@ function masyaCalc(fin, mkt, ticker) {
     cashRichCond1, cashRichCond2, isCashRich,
     masyaScore,
     // 10年後EPS×PER 3価格モデル
-    ttmEps, eps10yr: eps10yrSafe, rev10yr, ni10yr,
+    ttmEps, ttmEpsBasis: fin.ttmEps?.basis ?? null, eps10yr: eps10yrSafe, rev10yr, ni10yr,
     // TTM vs 年次（フロント参考表示用）
     ttmCostRatio, ttmOpMarginPct, ttmRevGrowth,
     costRatioAnn: costRatio, revGrowthAnn: revGrowth,
@@ -882,6 +879,8 @@ export const handler = async (event) => {
       mkt.marketCap         = fin.sharesLatest * mkt.currentPrice;
       mkt.sharesOutstanding = fin.sharesLatest;
     }
+
+    if (outlook?.epsHistory) outlook.epsBasis = estimateBasis(outlook.epsHistory, fin.trend.map(q => ({ end: q.end, eps: q.epsQ })));
 
     const calc = masyaCalc(fin, mkt, ticker);
 
@@ -938,7 +937,13 @@ export const handler = async (event) => {
     else if (lossCount >= 3 || (lossCount >= 2 && latestYoY > 40)) companyPhase = 'phase1';
     else if (profitCount >= 3 && (fin.trend[0]?.rof40 ?? 0) >= 40) companyPhase = 'phase3';
 
-    const judgment    = investmentJudgment(calc, analyst, companyPhase);
+    // Banks (revenue net of interest expense): the cost-ratio framework and its 10-year prices do not apply.
+    const bankType = Boolean(fin.netInterestReporter);
+    if (bankType) Object.assign(calc, { bearPrice10yr: null, standardPrice10yr: null, bullPrice10yr: null });
+    const judgment    = bankType
+      ? { notApplicable: true, judgment: '判定対象外', judgmentColor: 'text-white/60', judgmentBg: 'bg-white/5', judgmentEmoji: '🏦',
+        bullScore: null, bearScore: null, bullRatio: null, signals: [] }
+      : investmentJudgment(calc, analyst, companyPhase);
     const exitSignal  = exitSignalEngine(fin.trend);
 
     // ── Phase1用 PSGスコア / P/S倍率 ─────────────

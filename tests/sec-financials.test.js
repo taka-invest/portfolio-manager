@@ -33,8 +33,8 @@ const revenue = [
   fact('q1_24', 150, 'q1_24'), fact('q1_23', 100, 'q1_24'),
   fact('q2_24', 160, 'q2_24'), fact('h1_24', 310, 'q2_24'), fact('q2_23', 110, 'q2_24'),
   fact('q2_24', 165, 'q2_24a'), // restated
-  fact('q3_24', 170, 'q3_24'), fact('m9_24', 480, 'q3_24'),
-  fact('fy24', 660, 'k24'), fact('fy23', 460, 'k24'), fact('fy22', 300, 'k24')
+  fact('q3_24', 170, 'q3_24'), fact('m9_24', 485, 'q3_24'), // 9M and FY include the restated Q2
+  fact('fy24', 665, 'k24'), fact('fy23', 460, 'k24'), fact('fy22', 300, 'k24')
 ];
 const opIncome = [
   fact('q1_23', 10, 'q1_23'), fact('q2_23', 11, 'q2_23'), fact('q3_23', 12, 'q3_23'), fact('fy23', 50, 'k23'),
@@ -62,7 +62,7 @@ test('Q4 is synthesised as FY − 9M and cash-flow quarters come from YTD differ
   assert.deepEqual(quarters.map(q => q.end),
     ['2023-03-31', '2023-06-30', '2023-09-30', '2023-12-31', '2024-03-31', '2024-06-30', '2024-09-30', '2024-12-31']);
   const q4 = quarters.at(-1);
-  assert.equal(q4.revenue, 180);            // 660 − 480
+  assert.equal(q4.revenue, 180);            // 665 − 485
   assert.equal(q4.revenueDerived, true);
   assert.equal(q4.start, '2024-10-01');
   assert.equal(q4.operatingIncome, 22);     // no 9M fact: FY − (Q1+Q2+Q3) = 70 − 48
@@ -76,7 +76,7 @@ test('restated 10-Q/A value wins and 10-K comparatives do not duplicate annual r
   const { analyzeFacts } = await load();
   const out = analyzeFacts(companyfacts);
   assert.equal(out.quarters.find(q => q.end === '2024-06-30').revenue, 165);
-  assert.deepEqual(out.annual.map(a => [a.end, a.revenue]), [['2022-12-31', 300], ['2023-12-31', 460], ['2024-12-31', 660]]);
+  assert.deepEqual(out.annual.map(a => [a.end, a.revenue]), [['2022-12-31', 300], ['2023-12-31', 460], ['2024-12-31', 665]]);
 });
 
 test('YoY, TTM, Rule of 40 (both definitions) and operating leverage are matched by date', async () => {
@@ -98,8 +98,9 @@ test('YoY, TTM, Rule of 40 (both definitions) and operating leverage are matched
 test('per-share values are never differenced; missing inputs stay null, never 0', async () => {
   const { analyzeFacts } = await load();
   const l = analyzeFacts(companyfacts).latest;
-  assert.equal(Math.round(l.epsDiluted * 100) / 100, 0.17); // Q4 ≈ FY 0.50 − (0.10+0.11+0.12), flagged approx
-  assert.equal(l.epsDilutedDerived, true);
+  assert.equal(l.epsDiluted, null);           // Q4 EPS not disclosed: never FY 0.50 − (0.10+0.11+0.12)
+  assert.equal(l.epsDilutedSource, null);
+  assert.equal(l.epsDilutedTtmBasis, 'fiscal-year');
   assert.equal(l.epsDilutedTtm, 0.5);         // fiscal-year end: exact FY diluted EPS, not a sum
   const q3 = analyzeFacts(companyfacts).quarters.find(q => q.end === '2024-09-30');
   assert.equal(q3.epsDilutedTtm, null);       // 2023 quarterly EPS not filed -> no TTM, never 0
