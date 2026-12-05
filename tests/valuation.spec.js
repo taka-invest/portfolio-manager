@@ -383,3 +383,52 @@ test('DCF and reverse DCF: from the filings, recalculated without a request, nev
   await expect(page.locator('#pmv-save-status')).toHaveText('保存しました。');
   expect(JSON.stringify(await page.evaluate(() => window.saves))).not.toMatch(/discount|debtOwn|sharesOwn/);
 });
+
+test('steps guide: marks the next field, moves on as it is filled, jumps to a step, never fills in or saves', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await open(page);
+  const guide = page.getByRole('navigation', { name: '分析の手順' }), hint = page.locator('#pmv-step-hint');
+  const current = guide.locator('[aria-current=step]');
+  await expect(current).toContainText('売上成長率');
+  await expect(guide.locator('li').first()).toHaveAttribute('data-done', 'true');
+  await expect(hint).toContainText('次の手順 2／5');
+  const choose = page.getByLabel('売上成長率の出発点');
+  await expect(choose).toHaveClass(/pmv-next/);
+  await expect(page.locator('.pmv-next')).toHaveCount(1);
+  await expect(choose).toHaveValue('');                                                    // pointed at, not filled in
+
+  await choose.selectOption('B');
+  await expect(current).toContainText('PERと根拠');
+  const bear = page.locator('.pmv-scenario[data-scenario=bear]');
+  await expect(bear.getByLabel('PER（倍）')).toHaveClass(/pmv-next/);
+  await expect(bear.getByLabel('PER（倍）')).toHaveValue('');
+  await bear.getByLabel('PER（倍）').fill('15');
+  await expect(bear.getByLabel(/PERの根拠/)).toHaveClass(/pmv-next/);                       // the reason comes with the PER
+
+  // Jumping to a step goes to its field.
+  await page.locator('#pmv-reason').evaluate(el => el.blur());
+  await guide.getByRole('button', { name: /保存/ }).click();
+  await expect(page.locator('#pmv-reason')).toBeFocused();
+
+  await assume(page);
+  await expect(current).toContainText('保存');
+  await expect(page.locator('#pmv-reason')).toHaveClass(/pmv-next/);
+  await page.locator('#pmv-reason').fill('決算を反映');
+  await expect(page.locator('#pmv-store')).toHaveClass(/pmv-next/);
+  expect(await page.evaluate(() => window.saves.length)).toBe(0);                          // the guide never saves
+  await page.locator('#pmv-store').click();
+  await expect(guide.locator('[aria-current=step]')).toHaveCount(0);
+  await expect(hint).toContainText('すべての手順が終わりました');
+  await expect(page.locator('.pmv-next')).toHaveCount(0);
+  expect(await fits(page)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('steps guide: no animation when reduced motion is asked for', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  const field = page.getByLabel('売上成長率の出発点');
+  await expect(field).toHaveClass(/pmv-next/);
+  expect(await field.evaluate(el => getComputedStyle(el).animationName)).toBe('none');
+});

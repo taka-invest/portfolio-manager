@@ -2,7 +2,7 @@
 // 理論株価分析の画面。計算は research/valuation.js と app/valuation-model.js。
 // Typing recalculates on this page without any request; only "分析する" and "保存" talk to a server.
 ((root) => {
-  const M = root.PMValuationModel, V = root.PMValuation, R = root.PMValuationReview, P = root.PMValuationPortfolio, F = root.PMValuationDcf;
+  const M = root.PMValuationModel, V = root.PMValuation, R = root.PMValuationReview, P = root.PMValuationPortfolio, F = root.PMValuationDcf, G = root.PMValuationGuide;
   const $ = id => document.getElementById(id);
   const esc = v => root.PMApi.esc(v);
   const fin = v => typeof v === 'number' && Number.isFinite(v);
@@ -38,6 +38,7 @@
     if (s?.dirty && !root.confirm(s.ticker + ' の未保存の変更を破棄して、読み込みますか？')) return undefined;
     const mine = ++request;
     s = null;
+    renderGuide();
     $('pmv-ticker').value = ticker;
     $('pmv-body').hidden = true;
     status(ticker + ' の決算データを取得しています…');
@@ -77,6 +78,7 @@
 
   function renderResults() {
     const c = M.compute(s.data, s.settings, price());
+    renderGuide(c);
     renderSummary(c);
     renderComparison(c);
     renderDcfOut(c);
@@ -419,6 +421,38 @@
     renderResults();
   }
 
+  // ── Steps guide: which step is next, and a pulsing mark on the field to fill. Never fills anything in.
+  const guideView = (c = M.compute(s.data, s.settings, price())) => s && { settings: s.settings, compute: c, need: yearsNow(),
+    growthChoice: Boolean($('pmv-inputs').querySelector('[data-path="growthModel"]')), dirty: s.dirty, saved: s.history.length,
+    canSave: s.revision !== null, memo: $('pmv-reason')?.value ?? '' };
+
+  function renderGuide(c) {
+    const g = G.steps(s && guideView(c)), done = g.steps.filter(x => x.done).length, list = $('pmv-steps');
+    const before = list.querySelectorAll('[data-done="true"]').length;
+    list.style.setProperty('--pmv-progress', String(done / (g.steps.length - 1 || 1)));
+    list.innerHTML = g.steps.map((x, i) => `<li data-done="${x.done}"${x.current ? ' aria-current="step"' : ''}${x.done && i >= before && before !== done ? ' data-new="true"' : ''}>
+      <button type="button" data-step="${i}"${x.target ? '' : ' disabled'}><span class="pmv-step-no" aria-hidden="true">${x.done ? '✓' : i + 1}</span>
+      <span>${esc(x.label)}</span><span class="pmv-sr">${x.done ? '（完了）' : x.current ? '（次の手順）' : ''}</span></button></li>`).join('');
+    const next = g.next === null ? null : g.steps[g.next];
+    $('pmv-step-hint').textContent = next ? `次の手順 ${g.next + 1}／${g.steps.length}：${next.hint}` : 'すべての手順が終わりました。前提を変えると、結果はすぐに計算し直されます。';
+    document.querySelectorAll('.pmv-next').forEach(el => el.classList.remove('pmv-next'));
+    document.querySelectorAll('.pmv-next-label').forEach(el => el.classList.remove('pmv-next-label'));
+    const el = next?.target && document.querySelector(next.target);
+    if (!el || next.key === 'result') return;
+    el.classList.add('pmv-next');
+    (el.closest('label') ?? (el.id && document.querySelector(`label[for="${el.id}"]`)))?.classList.add('pmv-next-label');
+  }
+
+  function goToStep(event) {
+    const b = event.target.closest('button[data-step]');
+    if (!b) return;
+    const target = G.steps(s && guideView()).steps[b.dataset.step].target, el = target && document.querySelector(target);
+    if (!el) return;
+    for (let d = el.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true;
+    el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    if (el.matches('input, select, textarea, button')) el.focus({ preventScroll: true });
+  }
+
   // ── Save and history ────────────────────────────────────────────────────
 
   function renderSave(message = '') {
@@ -433,6 +467,7 @@
         <div><button type="button" class="btn btn-primary" id="pmv-store"${s.revision === null ? ' disabled' : ''}>保存して履歴に残す</button></div></div>
       <p class="pm-callout pm-small" id="pmv-save-status" role="status"${message || s.saveError ? '' : ' hidden'}>${esc(message || s.saveError)}</p>
       ${rows.length ? table('分析履歴', ['日時', '根拠', 'モード', 'Bear（当時）', 'Base（当時）', 'Bull（当時）', '決算期', '操作'], rows) : '<p class="pm-muted pm-small">履歴はまだありません。</p>'}`;
+    renderGuide();
   }
 
   async function store() {
@@ -688,6 +723,9 @@
       $('pmv-ticker').scrollIntoView({ block: 'start' });
     });
     $('pmv-form').addEventListener('submit', open);
+    $('pmv-steps').addEventListener('click', goToStep);
+    $('pmv-save').addEventListener('input', e => { if (e.target.id === 'pmv-reason') renderGuide(); });
+    renderGuide();
     $('pmv-ticker').addEventListener('focus', () => {
       $('pmv-tickers').innerHTML = root.PMApi.knownTickers().map(t => `<option value="${esc(t)}"></option>`).join('');
     });

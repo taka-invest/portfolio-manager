@@ -344,6 +344,37 @@ body.light { color-scheme: light; }
 .pmv-card .pmv-up, .pmv-up { color: var(--green); }
 .pmv-card .pmv-down, .pmv-down { color: var(--red); }
 .pmv-notes { padding-left: 30px; }
+/* 手順ガイド：次に入力する欄を光らせる。値は入れない */
+.pmv-steps { position: sticky; top: 80px; z-index: 8; margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg2); }
+.pmv-steps ol { position: relative; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 0; padding: 0; list-style: none; }
+.pmv-steps ol::before, .pmv-steps ol::after { content: ''; position: absolute; top: 15px; left: 10%; height: 3px; border-radius: 2px; background: var(--border); width: 80%; }
+.pmv-steps ol::after { background: var(--accent); width: calc(80% * var(--pmv-progress, 0)); transition: width .6s ease; }
+.pmv-steps li { position: relative; z-index: 1; min-width: 0; text-align: center; }
+.pmv-steps button { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.pmv-steps button:disabled { cursor: default; }
+.pmv-step-no { display: grid; place-items: center; width: 32px; height: 32px; border: 2px solid var(--border); border-radius: 50%; background: var(--bg2); font-weight: 700; }
+.pmv-steps [data-done=true] .pmv-step-no { border-color: var(--accent); background: var(--accent); color: #fff; }
+.pmv-steps [data-new=true] .pmv-step-no { animation: pmv-pop .45s ease; }
+.pmv-steps [aria-current=step] button { color: var(--text); font-weight: 700; }
+.pmv-steps [aria-current=step] .pmv-step-no { border-color: var(--accent); color: var(--accent); animation: pmv-ring 1.6s ease-out infinite; }
+#pmv-step-hint { margin: 8px 0 0; color: var(--text); }
+.pmv-next { outline: 2px solid var(--accent); outline-offset: 2px; animation: pmv-ring 1.6s ease-out infinite; }
+.pmv-next-label::before { content: '次はここ ▸'; display: block; width: fit-content; margin-bottom: 2px; padding: 1px 8px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 700; animation: pmv-nudge 1.6s ease-in-out infinite; }
+.pmv-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@keyframes pmv-ring { 0% { box-shadow: 0 0 0 0 rgba(99,102,241,.55); } 70% { box-shadow: 0 0 0 10px rgba(99,102,241,0); } 100% { box-shadow: 0 0 0 0 rgba(99,102,241,0); } }
+@keyframes pmv-pop { 0% { transform: scale(.6); } 60% { transform: scale(1.18); } 100% { transform: scale(1); } }
+@keyframes pmv-nudge { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(4px); } }
+@media (max-width: 700px) {
+  .pmv-steps { padding: 8px; }
+  #pmv-step-hint { font-size: 12px; }
+  .pmv-steps button { font-size: 10px; }
+  .pmv-step-no { width: 26px; height: 26px; }
+  .pmv-steps ol::before, .pmv-steps ol::after { top: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pmv-next, .pmv-next-label::before, .pmv-steps [aria-current=step] .pmv-step-no, .pmv-steps [data-new=true] .pmv-step-no { animation: none; }
+  .pmv-steps ol::after { transition: none; }
+}
 .pmv-here { display: inline-block; padding: 3px 6px; border: 1px solid var(--accent); border-radius: 6px; }
 .pmv-src { display: inline-block; padding: 1px 6px; border: 1px solid currentColor; border-radius: 4px; font-size: 10px; font-weight: 400; white-space: nowrap; color: var(--muted); }
 .pmv-src[data-src=actual] { color: var(--green); }
