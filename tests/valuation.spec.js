@@ -223,3 +223,24 @@ test('consensus failure is shown and leaves the analysis usable', async ({ page 
   await expect(page.locator('#pmv-compare')).toContainText('取得失敗：市場予想の取得回数の上限');
   await expect(page.getByRole('button', { name: '市場予想を取得' })).toBeEnabled();
 });
+
+test('after new results: the review names what changed and why, and the verdict is kept with the note', async ({ page }) => {
+  const M = require('../app/valuation-model.js'), now = company(), quarters = now.quarters.slice(0, -1), old = { ...now, quarters, latest: quarters.at(-1) };
+  const payload = M.applyGrowth(old, M.defaults(old), 'B');
+  for (const x of Object.values(payload.scenarios)) Object.assign(x, { forwardPer: 25, reason: 'r' });
+  const snapshot = { ...M.snapshot(old, payload, '前回'), createdAt: '2026-08-10T00:00:00.000Z' };
+  await open(page, { saved: { payload, revision: 1, history: [snapshot] } });
+  await expect(page.locator('#pmv-summary')).toContainText('再評価が必要');
+  await expect(page.getByRole('region', { name: '決算の変化' })).toContainText('営業利益率');
+  await expect(page.getByRole('region', { name: '前回の売上見込みと実績' })).toContainText('2026-09-30');
+  const why = page.getByRole('region', { name: '理論株価が変わった理由' }), per = why.locator('tr', { hasText: 'PER' }).locator('td').nth(1);
+  await expect(per).toHaveText('$0.00');
+  await page.locator('.pmv-scenario[data-scenario=base]').getByLabel('PER（倍）').fill('20');
+  await expect(per).toHaveText(/^−\$/);
+  expect(await fits(page)).toBe(true);
+  await page.getByLabel('分析の根拠・メモ').fill('3Q');
+  await page.getByLabel(/投資仮説の評価/).selectOption('要注意');
+  await page.getByRole('button', { name: '保存して履歴に残す' }).click();
+  await expect(page.locator('#pmv-save')).toContainText('【要注意】3Q');
+  await expect(page.locator('#pmv-summary')).not.toContainText('再評価が必要');
+});
