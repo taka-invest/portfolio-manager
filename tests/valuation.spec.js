@@ -244,3 +244,49 @@ test('after new results: the review names what changed and why, and the verdict 
   await expect(page.locator('#pmv-save')).toContainText('【要注意】3Q');
   await expect(page.locator('#pmv-summary')).not.toContainText('再評価が必要');
 });
+
+test('across holdings: saved assumptions only, in yen at today\'s rate, and the portfolio is untouched', async ({ page }) => {
+  const M = require('../app/valuation-model.js'), fin = company(), payload = M.applyGrowth(fin, M.defaults(fin), 'B');
+  for (const x of Object.values(payload.scenarios)) Object.assign(x, { forwardPer: 25, reason: 'r' });
+  const snapshot = { ...M.snapshot(fin, payload, '前回'), createdAt: '2026-11-10T00:00:00.000Z' };
+  const lot = (id, ticker, shares) => ({ id, ticker, kind: 'stock', broker: '架空証券', account: '', accountType: 'specific',
+    shares, currency: 'JPY', unitCost: 1000, costJpy: shares * 1000, referenceJpy: null, layer: 1, note: '' });
+  const calls = [];
+  await page.clock.setFixedTime(new Date('2026-12-01T12:00:00Z'));
+  await page.addInitScript(({ key, state, saved }) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(state));
+    window.PMCloud = { idToken: async () => 'header.payload.sig',
+      loadValuation: async ticker => (ticker === 'PLTR' ? saved : { payload: null, revision: 0, history: [] }), saveValuation: async () => 1 };
+  }, { key: D.KEY, saved: { payload, revision: 1, history: [snapshot] },
+    state: { ...D.blank(), confirmed: true, positions: [lot('a', 'PLTR', 10), lot('b', 'PLTR', 5), lot('c', 'NVDA', 4)],
+      cash: { jpy: 1e6, usd: 0, extraJpy: 0, extraIncluded: true } } });
+  await page.route('**/*', route => {
+    const u = new URL(route.request().url());
+    if (u.hostname !== '127.0.0.1') return route.fulfill({ status: 503, json: {} });
+    if (u.pathname.startsWith('/api/')) {
+      calls.push(u.pathname + u.search);
+      return u.pathname === '/api/financials' ? route.fulfill({ json: fin }) : route.fulfill({ status: 503, json: {} });
+    }
+    return route.continue();
+  });
+  await page.goto('/portfolio_manager.html#valuation');
+  const look = () => page.evaluate(() => JSON.stringify([window.PMApp.state(), Object.entries(localStorage).sort()]));
+  const before = await look();
+  await page.evaluate(() => { window.PMApp.market().fx = { kind: 'manual', rate: 150, at: Date.now() }; });
+  await page.getByText('保有銘柄の横断比較').click();
+  await page.getByRole('button', { name: '保存した前提で比較する' }).click();
+  const prices = page.getByRole('region', { name: '銘柄ごとの理論株価' });
+  await expect(prices.locator('tr', { hasText: 'PLTR' })).toContainText('15');
+  await expect(prices.locator('tr', { hasText: 'NVDA' })).toContainText('未分析');
+  // Only the ticker with a saved analysis asks for its filings.
+  expect(calls.filter(c => c.startsWith('/api/financials')).map(c => new URL(c, 'http://x').searchParams.get('ticker'))).toEqual(['PLTR']);
+  const values = page.getByRole('region', { name: '円建ての将来評価額' });
+  await expect(values.locator('tr', { hasText: '合計' })).toContainText('¥225,000');                 // 15 shares × $100 × 150
+  await expect(page.locator('#pmv-across-out')).toContainText('150.00円/ドル');
+  await expect(page.locator('#pmv-across-out')).toContainText('合計に含めていない保有銘柄：NVDA');
+  expect(await fits(page)).toBe(true);
+  expect(await look()).toBe(before);
+  await prices.getByRole('button', { name: 'PLTR' }).click();
+  await expect(page.locator('#pmv-ticker')).toHaveValue('PLTR');
+  await expect(card(page, 'base').locator('strong')).toHaveText(/^\$[\d,.]+$/);
+});

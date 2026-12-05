@@ -2,7 +2,7 @@
 // 理論株価分析の画面。計算は research/valuation.js と app/valuation-model.js。
 // Typing recalculates on this page without any request; only "分析する" and "保存" talk to a server.
 ((root) => {
-  const M = root.PMValuationModel, V = root.PMValuation, R = root.PMValuationReview;
+  const M = root.PMValuationModel, V = root.PMValuation, R = root.PMValuationReview, P = root.PMValuationPortfolio;
   const $ = id => document.getElementById(id);
   const esc = v => root.PMApi.esc(v);
   const fin = v => typeof v === 'number' && Number.isFinite(v);
@@ -474,7 +474,82 @@
     renderResults();
   }
 
+  // ── Across holdings ─────────────────────────────────────────────────────
+
+  let comparing = 0;
+  async function compareAll() {
+    const mine = ++comparing, say = (text, warn = false) => {
+      $('pmv-across-status').textContent = text; $('pmv-across-status').dataset.warn = String(warn); $('pmv-across-status').hidden = !text;
+    };
+    const list = P.holdings(root.PMApp?.state?.()).filter(h => h.shares > 0 || h.targetPct > 0);
+    $('pmv-across-out').innerHTML = '';
+    if (!list.length) return say('保有銘柄と目標配分がありません。', true);
+    $('pmv-across').disabled = true;
+    say(`${list.length}銘柄の保存した分析と決算データを読み込んでいます…`);
+    const one = async holding => {
+      const saved = await loadSaved(holding.ticker);
+      if (saved.error) return { holding, item: { error: saved.error } };
+      if (!saved.payload) return { holding, item: { c: null } };          // no analysis: nothing is assumed for it
+      const out = await root.PMApi.call(`/api/financials?ticker=${encodeURIComponent(holding.ticker)}&view=valuation`, { kind: '理論株価分析' });
+      if (out.error || !out.data?.latest) return { holding, item: { error: out.error ?? 'SECに四半期の売上データがありません。' } };
+      try {
+        return { holding, item: { c: M.compute(out.data, saved.payload, out.data.quote?.price ?? null), fiscalYear: saved.payload.fiscalYear,
+          savedAt: saved.history[0]?.createdAt ?? null, stale: Boolean(saved.history[0] && saved.history[0].source.periodEnd < out.data.latest.end) } };
+      } catch { return { holding, item: { error: '保存した前提で計算できませんでした。' } }; }
+    };
+    const results = [];
+    for (let i = 0; i < list.length; i += 3) results.push(...await Promise.all(list.slice(i, i + 3).map(one)));   // three at a time
+    if (mine !== comparing) return undefined;
+    $('pmv-across').disabled = false;
+    const fx = root.PMApp?.market?.()?.fx, fresh = root.PMMarket?.fxStatus(fx) === 'ready';
+    const out = P.compare(results, fx?.rate > 0 ? fx.rate : null);
+    say('');
+    $('pmv-across-out').innerHTML = compared(out, fx, fresh);
+    return undefined;
+  }
+
+  function compared(out, fx, fresh) {
+    const yen = v => (fin(v) ? '¥' + Math.round(v).toLocaleString('ja-JP') : '—');
+    const STATUS = { ok: '', partial: '一部のシナリオのみ', none: '未分析', error: '取得失敗' };
+    const scenario = (r, k) => {
+      const x = r.scenarios?.[k];
+      if (!x) return '—';
+      if (!x.price) return `<span class="pm-muted">${esc(x.reason)}</span>`;
+      return `${usd(x.price)}<br><span class="${cls(x.upside)}">${pct(x.upside)}</span>${fin(x.perYear) ? `<br><span class="pm-muted">年率 ${pct(x.perYear)}</span>` : ''}`;
+    };
+    const name = r => `<button type="button" class="btn btn-ghost pm-small" data-open="${esc(r.ticker)}">${esc(r.ticker)}</button>`;
+    const state = r => [STATUS[r.status], r.reason && r.status !== 'none' ? esc(r.reason) : '', r.stale ? '<b>再評価が必要</b>' : '']
+      .filter(Boolean).join('<br>') || '—';
+    const keys = ['bear', 'base', 'bull'], t = out.total;
+    const prices = table('銘柄ごとの理論株価', ['銘柄', '保有株数', '目標比率', '評価年度末', '現在株価', ...keys.map(k => NAMES[k]), '状態'],
+      out.rows.map(r => row([name(r), r.shares.toLocaleString('ja-JP'), fin(r.targetPct) ? r.targetPct + '%' : '—', r.fiscalYear ?? '—',
+        usd(r.price), ...keys.map(k => scenario(r, k)), state(r)])));
+    const money = v => (out.fx ? yen(v.jpy) : usd(v.usd));
+    const held = out.rows.filter(r => r.status === 'ok' && r.shares > 0);
+    const values = held.length ? table('円建ての将来評価額', ['銘柄', '現在', ...keys.map(k => NAMES[k])], [
+      ...held.map(r => row([esc(r.ticker), money(r), ...keys.map(k => money(r.scenarios[k]))])),
+      row(['<b>合計</b>', `<b>${money(t)}</b>`, ...keys.map(k => `<b>${money(t.scenarios[k])}</b><br><span class="${cls(t.scenarios[k].upside)}">${pct(t.scenarios[k].upside)}</span>`
+        + (fin(t.scenarios[k].perYear) ? `<br><span class="pm-muted">年率 ${pct(t.scenarios[k].perYear)}</span>` : ''))])]) : '';
+    const notes = [
+      out.fx ? `為替は ${out.fx.toFixed(2)}円/ドルのまま計算しています${fresh ? '' : '（最新ではないレート）'}。将来の為替の変動は含みません。`
+        : '為替を取得できていないため、ドル建てで表示しています。',
+      t.years.length > 1 ? `評価年度末が銘柄ごとに違います（${t.years.join('・')}年度）。合計は時点の違う値を足したもので、年率は各銘柄の年率を現在の評価額で加重平均しています。` : '',
+      t.left.length ? `合計に含めていない保有銘柄：${t.left.join('、')}（保存した分析がない、またはBear・Base・Bullのいずれかの理論株価がない）。` : '',
+      '配当・税・手数料と現金は含みません。理論株価の差だけを理由に、配分や売買計画を変えることはしません。'
+    ].filter(Boolean);
+    return `<h4>銘柄ごとの理論株価</h4>${prices}${values ? `<h4>${out.fx ? '円建ての' : ''}将来評価額（保有株数 × 理論株価）</h4>${values}` : ''}
+      <ul class="pm-muted pm-small">${notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>`;
+  }
+
   function init() {
+    $('pmv-across').addEventListener('click', compareAll);
+    $('pmv-across-out').addEventListener('click', e => {
+      const b = e.target.closest('button[data-open]');
+      if (!b) return;
+      $('pmv-ticker').value = b.dataset.open;
+      $('pmv-form').requestSubmit();
+      $('pmv-ticker').scrollIntoView({ block: 'start' });
+    });
     $('pmv-form').addEventListener('submit', open);
     $('pmv-ticker').addEventListener('focus', () => {
       $('pmv-tickers').innerHTML = root.PMApi.knownTickers().map(t => `<option value="${esc(t)}"></option>`).join('');

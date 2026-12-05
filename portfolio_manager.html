@@ -537,6 +537,11 @@
   <section id="valuation" aria-labelledby="valuation-title" hidden>
     <div class="pm-heading"><h2 id="valuation-title">理論株価分析</h2></div>
     <p class="pm-muted pm-small">入力した前提が実現した場合の、将来時点の株価を計算します。客観的な適正株価ではありません。保有株数・配分・売買計画は変わりません。</p>
+    <details class="pm-card pmv-section" id="pmv-portfolio"><summary>保有銘柄の横断比較</summary><div>
+      <p class="pm-muted pm-small">保存した分析の前提を、最新の決算と株価で計算し直して並べます。分析を保存していない銘柄は計算しません。保有株数と目標比率は読むだけで、配分や売買計画は変わりません。</p>
+      <button type="button" class="btn" id="pmv-across">保存した前提で比較する</button>
+      <p id="pmv-across-status" class="pm-callout pm-small" role="status" hidden></p>
+      <div id="pmv-across-out"></div></div></details>
     <form class="pm-card pm-actions" id="pmv-form" autocomplete="off">
       <label for="pmv-ticker">銘柄コード</label>
       <input id="pmv-ticker" list="pmv-tickers" maxlength="10" required placeholder="PLTR">
@@ -1084,6 +1089,7 @@
 <script src="research/valuation.js"></script>
 <script src="app/valuation-model.js"></script>
 <script src="app/valuation-review.js"></script>
+<script src="app/valuation-portfolio.js"></script>
 <script src="app/valuation-view.js"></script>
 <script src="app/legacy-frames.js"></script>
 <script src="app/firebase-config.js"></script>
