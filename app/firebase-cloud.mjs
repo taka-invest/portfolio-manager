@@ -271,6 +271,11 @@ export async function init() {
       d.connectFirestoreEmulator(db, '127.0.0.1', 8180);
       if (!headless) status('ローカルEmulatorに接続しています（本番データには触れません）。');
     }
+    const valuationRef = async ticker => {
+      await auth.authStateReady();
+      if (!auth.currentUser) throw Error('Googleログインが必要です。');
+      return store.doc(db, 'users', auth.currentUser.uid, 'valuations', ticker);
+    };
     // Wait until the persisted sign-in has been restored before deciding "not logged in".
     window.PMCloud = {
       idToken: async () => { await auth.authStateReady(); return auth.currentUser ? auth.currentUser.getIdToken() : null; },
@@ -281,6 +286,27 @@ export async function init() {
         if (!u || !/^[a-z0-9-]{1,60}$/.test(id)) return null;
         const snap = await store.getDocFromServer(store.doc(db, 'users', u.uid, 'research', id));
         return snap.exists() ? snap.data() : null;
+      },
+      // Valuation Lab: own assumptions per ticker, kept apart from the portfolio workspace.
+      loadValuation: async ticker => {
+        const ref = await valuationRef(ticker);
+        const [doc, history] = await Promise.all([store.getDocFromServer(ref), store.getDocsFromServer(
+          store.query(store.collection(ref, 'snapshots'), store.orderBy('createdAt', 'desc'), store.limit(20)))]);
+        return { payload: doc.exists() ? doc.data().payload : null, revision: doc.exists() ? doc.data().revision : 0,
+          history: history.docs.map(d => ({ ...d.data(), createdAt: d.data().createdAt.toDate().toISOString() })) };
+      },
+      // The settings and their history entry are stored together or not at all.
+      saveValuation: async (ticker, payload, snapshot, revision) => {
+        const ref = await valuationRef(ticker);
+        await store.runTransaction(db, async tx => {
+          const current = await tx.get(ref);
+          if ((current.exists() ? current.data().revision : 0) !== revision) {
+            throw Object.assign(Error('別の端末で更新されています。読み込み直してから保存してください。'), { code: 'conflict' });
+          }
+          tx.set(ref, { payload, revision: revision + 1, updatedAt: store.serverTimestamp() });
+          tx.set(store.doc(store.collection(ref, 'snapshots')), { ...snapshot, createdAt: store.serverTimestamp() });
+        });
+        return revision + 1;
       }
     };
     ready(window.PMCloud);

@@ -145,3 +145,30 @@ test('companyFinancials resolves CIK, returns source metadata and 404s unknown t
   assert.equal(out.latest.revenue, 180);
   await assert.rejects(companyFinancials('NOPE', { fetchJson }), e => e.status === 404);
 });
+
+test('valuation view adds splits since the latest filing and guidance; a failure is named, not guessed', async () => {
+  const { companyFinancials } = await import('file://' + join(__dirname, '..', 'functions/src/sec/company.js'));
+  const key = process.env.MASSIVE_API_KEY;
+  process.env.MASSIVE_API_KEY = 'fixture';
+  try {
+    const urls = [];
+    const fetchJson = async url => {
+      urls.push(url);
+      if (url.endsWith('company_tickers.json')) return { 0: { cik_str: 1234, ticker: 'ACME', title: 'Acme Corp' } };
+      if (url.includes('/reference/splits')) return { results: [{ execution_date: '2025-06-10', split_from: 1, split_to: 10 }] };
+      if (url.includes('/submissions/')) throw new Error('down');
+      return companyfacts;
+    };
+    const out = await companyFinancials('ACME', { fetchJson, valuation: true });
+    assert.deepEqual(out.splits.list, [{ date: '2025-06-10', ratio: 10 }]);
+    assert.equal(out.splits.since, out.latest.filed);
+    assert.ok(out.guidance.error);
+    assert.match(out.extractorVersion, /^\d+\.\d+\.\d+$/);
+    urls.length = 0;
+    const plain = await companyFinancials('ACME', { fetchJson });         // other screens: no extra requests
+    assert.equal(plain.splits, undefined);
+    assert.ok(!urls.some(u => /splits|submissions/.test(u)));
+  } finally {
+    if (key === undefined) delete process.env.MASSIVE_API_KEY; else process.env.MASSIVE_API_KEY = key;
+  }
+});

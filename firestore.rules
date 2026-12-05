@@ -74,6 +74,46 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Valuation Lab: the owner's own assumptions per ticker, and an append-only history of
+    // analyses. Neither has a field for market prices or consensus estimates.
+    function validTicker(ticker) {
+      return ticker.matches('^[A-Z0-9][A-Z0-9.-]{0,9}$');
+    }
+    match /users/{userId}/valuations/{ticker} {
+      allow read: if owner(userId);
+      allow create, update: if owner(userId)
+        && validTicker(ticker)
+        && request.resource.data.keys().hasOnly(['payload', 'revision', 'updatedAt'])
+        && request.resource.data.payload.keys().hasOnly(['schema', 'valuationMethod', 'epsBasis', 'calculationMode',
+          'perBasis', 'fiscalYear', 'growthModel', 'base', 'scenarios'])
+        && request.resource.data.payload.schema == 1
+        && request.resource.data.payload.calculationMode in ['simple', 'detailed']
+        && request.resource.data.payload.scenarios.keys().hasOnly(['bear', 'base', 'bull', 'superBull'])
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.revision is int
+        && (
+          (resource == null && request.resource.data.revision == 1)
+          || (resource != null && request.resource.data.revision == resource.data.revision + 1)
+        );
+      allow delete: if false;
+
+      match /snapshots/{snapshotId} {
+        allow read: if owner(userId);
+        allow create: if owner(userId)
+          && validTicker(ticker)
+          && request.resource.data.keys().hasOnly(['schema', 'createdAt', 'engineVersion', 'extractorVersion',
+            'reason', 'source', 'base', 'inputs', 'outputs'])
+          && request.resource.data.schema == 1
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.engineVersion is string
+          && request.resource.data.reason is string
+          && request.resource.data.reason.size() <= 1000
+          && request.resource.data.inputs is map
+          && request.resource.data.outputs is map;
+        allow update, delete: if false;
+      }
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

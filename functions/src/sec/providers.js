@@ -49,6 +49,15 @@ export async function massiveDaily(ticker, { from, to, fetchJson = getJson, key 
   return { bars, truncated: (from ?? earliest) < earliest - DAY, earliest: iso(earliest) };
 }
 
+/** Executed stock splits since a date ({ date, ratio }, 10 = 10-for-1). */
+export async function massiveSplits(ticker, since, { fetchJson = getJson, key = process.env.MASSIVE_API_KEY } = {}) {
+  if (!key) throw unavailable(ticker);
+  const json = await fetchJson(`${MASSIVE}/v3/reference/splits?ticker=${encodeURIComponent(ticker)}&execution_date.gte=${since}&limit=50&apiKey=${encodeURIComponent(key)}`);
+  if (!Array.isArray(json?.results)) throw new Error('no split list');
+  return json.results.filter(s => num(s.split_to) > 0 && num(s.split_from) > 0)
+    .map(s => ({ date: s.execution_date, ratio: s.split_to / s.split_from }));
+}
+
 /** Group daily bars into weeks (Mon-Sun) or calendar months. */
 export function aggregate(bars, interval) {
   if (interval === '1d') return bars;

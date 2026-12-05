@@ -135,11 +135,11 @@ export const screenerApi = secure('screener', {
 export const financialsApi = secure('financials', {
   prepare(req) {
     const t = makeTicker(req, 'GET');
-    return { ticker: t };
+    return { ticker: t, valuation: req.query.view === 'valuation' };
   },
   async run(event) {
     try {
-      return { statusCode: 200, body: await companyFinancials(event.ticker) };
+      return { statusCode: 200, body: await companyFinancials(event.ticker, { valuation: event.valuation }) };
     } catch (err) {
       if (err.status === 404) return { statusCode: 404, body: { error: 'Ticker not found in SEC company list' } };
       throw err;

@@ -137,7 +137,7 @@
       const consecutive = y.fiscalYear === fy + 1;
       revenue = usable && consecutive ? revenue * (1 + y.revenueGrowth) : null;
       fy = y.fiscalYear;
-      shares = dilutedShares(shares, y[mode]);
+      row.shares = shares = dilutedShares(shares, y[mode]);
       if (!consecutive) return fail('会計年度が連続していない', row);
       if (!usable) return fail('売上または売上成長率が不正', row);
       const e = earnings(revenue, mode, y[mode] ? { [mode]: y[mode] } : {});

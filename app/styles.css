@@ -331,3 +331,39 @@ body.light { color-scheme: light; }
 .pm-regime-table th[scope="row"] { text-align: left; }
 .pm-today-research { margin-top: 12px; padding: 10px 12px; border-left: 3px solid var(--accent, #6366f1); background: rgba(99,102,241,.06); border-radius: 6px; }
 .pm-today-research p { margin: 4px 0; }
+
+/* 理論株価分析 */
+#pmv-ticker { text-transform: uppercase; max-width: 140px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg3); color: var(--text); }
+#pmv-inputs p, #pmv-inputs .btn, #pmv-detail .pm-form, #pmv-save p, #pmv-base .pm-form { margin: 10px 0; }
+.pmv-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 10px; margin: 12px 0; }
+.pmv-card { display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg2); }
+.pmv-card[data-scenario=base] { border-color: var(--accent); }
+.pmv-card small, .pmv-card span { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.pmv-card strong { font-size: 24px; font-variant-numeric: tabular-nums; }
+.pmv-card b { color: var(--text); }
+.pmv-card .pmv-up, .pmv-up { color: var(--green); }
+.pmv-card .pmv-down, .pmv-down { color: var(--red); }
+.pmv-notes { padding-left: 30px; }
+.pmv-here { display: inline-block; padding: 3px 6px; border: 1px solid var(--accent); border-radius: 6px; }
+.pmv-src { display: inline-block; padding: 1px 6px; border: 1px solid currentColor; border-radius: 4px; font-size: 10px; font-weight: 400; white-space: nowrap; color: var(--muted); }
+.pmv-src[data-src=actual] { color: var(--green); }
+.pmv-src[data-src=guidance] { color: var(--yellow); }
+.pmv-src[data-src=consensus] { color: var(--red); }
+.pmv-src[data-src=own] { color: var(--accent); }
+.pmv-src[data-src=model] { border-style: dashed; }
+.pmv-section h4 { margin: 14px 0 6px; font-size: 13px; }
+.pmv-section summary { cursor: pointer; font-weight: 600; }
+#pmv-scenarios { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr)); gap: 12px; margin: 12px 0; }
+.pmv-scenario { min-width: 0; padding: 4px 12px 12px; border: 1px solid var(--border); border-radius: 10px; }
+.pmv-scenario legend { padding: 0 6px; font-weight: 700; font-size: 14px; }
+.pmv-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: end; }
+.pmv-fields label { display: grid; gap: 4px; min-width: 0; font-size: 12px; color: var(--muted); }
+.pmv-wide { grid-column: 1 / -1; }
+.pmv-fields input, .pmv-fields textarea { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg3); color: var(--text); font: inherit; }
+.pmv-guide { overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .pmv-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pmv-card { padding: 10px; }
+  .pmv-card strong { font-size: 19px; }
+  .pmv-fields input, .pmv-fields textarea, #valuation .pm-form input, #valuation .pm-form select, #pmv-ticker { font-size: 16px; }  /* no zoom on iPhone */
+}

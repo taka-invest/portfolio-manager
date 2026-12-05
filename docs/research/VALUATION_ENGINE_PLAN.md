@@ -222,30 +222,29 @@ Finnhub（株価・市場予想）─┼→ /api/financials を拡張 → 計算
 保存先は既存の `workspaces/portfolio` と分ける。既存データは知らない項目を拒否する作りなので、混ぜると古い画面の同期が止まる。
 
 ```text
-users/{uid}/valuations/{ticker}            現在の設定（本人のみ読み書き）
-  schema, companyType, epsBasis, evalDate
-  calculationMode                          simple | detailed
-  valuationMethod                          forwardPe（後から evSales などを追加）
-  perBasis, fiscalYear                     PERの定義と、評価対象の会計年度
-  scenarios.{bear|base|bull|superBull}
-    years[]: fiscalYear, revenueGrowth
-      simple:   netMargin, shareChange
-      detailed: operatingMargin, nonOperatingIncome, effectiveTaxRate,
-                commonShareholderAdjustments, dilutedWeightedAverageShares,
-                projectedOutstandingShares
-    forwardPer, reason                     入力の根拠
+users/{uid}/valuations/{ticker}                  本人のみ読み書き、削除不可
+  revision, updatedAt                            別の端末の保存を上書きしないための番号
+  payload
+    schema, valuationMethod（forwardPe）, epsBasis（GAAP）
+    calculationMode（simple | detailed）, perBasis, fiscalYear（評価する年度末）, growthModel
+    base       { fiscalYear, revenue, dilutedShares, guidance }   手入力した値だけ。なければSECの値
+    scenarios.{bear|base|bull|superBull}
+      years[]  { fiscalYear, revenueGrowth, simple{…}, detailed{…} }   両モードの入力を残す
+      forwardPer, reason
 users/{uid}/valuations/{ticker}/snapshots/{id}   追記のみ（変更・削除は不可）
-  createdAt, engineVersion, extractorVersion, reason
-  source  { accn[], periodStart, periodEnd, filed, retrievedAt }
-  base    { revenue, operatingIncome, netIncome, margins, dilutedShares, eps }   計算に使った値
-  inputs  { 上の設定一式（モード・シナリオ・PER・対象年度） }
-  outputs { eps, theoreticalPrice, upside }
-  price, consensus                         提供元の規約で許される場合だけ
+  schema, createdAt, engineVersion, extractorVersion, reason
+  source   { provider, accn[], periodStart, periodEnd, filed, retrievedAt }
+  base     { fiscalYear, revenue, quarters[], dilutedShares, ttm{ 売上・営業利益・純利益・利益率・EPS } }
+  inputs   { 保存時の payload }
+  outputs  { シナリオごとの per, eps, theoreticalPrice, years[] }
 ```
 
 - 金額はUSD、株数は株、比率は小数（0.35＝35%）に統一し、表示のときだけ変換する
 - 保存はV2から始める。**SECの提出番号に加えて、計算に使った最小限の財務値も残す。** 抽出の処理が後で変わっても、当時の計算を再現できる。SECデータの全文は保存しない
-- 市場予想・株価・それらから計算した値は、提供元の規約を確認してから保存を有効にする
+- 市場予想・株価・それらから計算した値（上昇余地、ストレステスト）は保存しない。ルールにも保存先の項目がない。提供元の規約を確認できたら有効にする
+- **成長率とPERは、利用者が選ぶまで空欄にする。** どちらも結果を大きく左右し、初期値を入れると利用者がそれに引きずられるため。PERが空欄なら理論株価を出さず、現在株価に必要なPERと成長率を示す
+- 売上成長率の出発点はモデルA・B・E・Fから選べる。BearとBullは、過去205年度に翌年の売上が各モデルから外れた幅（10%点・90%点）。2年目以降は成長率を0.7倍ずつ減らす仮の前提で、確率を示す幅ではない
+- 一律のPER圧縮は「共通ストレステスト」として分ける。現在株価から作る値なので、割安・割高は判断できない
 - すべての値に `actual`（実績）・`guidance`（会社予想）・`consensus`（市場予想）・`own`（独自）の区分、出典、基準日を付ける
 
 ## 8. 既存機能への影響とリスク
@@ -265,8 +264,8 @@ users/{uid}/valuations/{ticker}/snapshots/{id}   追記のみ（変更・削除�
 | 段階 | 内容 | 工数 | 既存機能への影響 |
 |---|---|---|---|
 | **V0** | 財務データの修正、8銘柄のテスト | 本番反映済み | SOFIの表示が変わる |
-| **V1** | 計算エンジン（簡易・詳細モード、PERの3方法、逆算）、機械的外挿モデル、年次予想の取得調査 | 実装済み | なし（新しい部品） |
-| **V2** | 画面：シナリオ入力、感応度表、逆算、保存、**履歴の記録開始** | 2〜3回 | Firestoreルールの追加 |
+| **V1** | 計算エンジン（簡易・詳細モード、PERの3方法、逆算）、機械的外挿モデル、年次予想の取得調査 | マージ済み | なし（新しい部品） |
+| **V2** | 画面：シナリオ入力、感応度表、逆算、保存、**履歴の記録開始** | 実装済み・承認待ち | Firestoreルールの追加 |
 | **V3** | 市場予想との比較、手入力とJSON取り込み | 1〜2回 | 小 |
 | — | **ここまでがMVP** | | |
 | V4 | 保有銘柄の横断比較、円建ての将来評価額 | 1回 | 読み取りのみ |
@@ -300,20 +299,20 @@ users/{uid}/valuations/{ticker}/snapshots/{id}   追記のみ（変更・削除�
 - [x] 株式分割や修正再表示をまたぐ引き算が残っていない。計算できない値は「—」になる
 
 **計算**
-- [ ] §3の10項目が許容誤差 ±0.5% で一致する
-- [ ] EPSが0以下ならPERと理論株価を出さず、理由を示す
-- [ ] GAAPと調整後のEPSを混ぜた計算はエラーになる
-- [ ] 現在株価から逆算した必要EPSを順方向に入れると、現在株価に戻る
+- [x] §3の10項目が許容誤差 ±0.5% で一致する
+- [x] EPSが0以下ならPERと理論株価を出さず、理由を示す
+- [x] GAAPと調整後のEPSを混ぜた計算はエラーになる
+- [x] 現在株価から逆算した必要EPSを順方向に入れると、現在株価に戻る
 
 **画面**
-- [ ] 最初の画面に、現在株価、Bear・Base・Bullのシナリオ理論株価、上昇余地、必要成長率が出る
-- [ ] 実績・会社予想・市場予想・独自予想を、色とラベルで区別できる
-- [ ] 入力を変えると通信なしで再計算する。iPhone幅でも横にはみ出さない
-- [ ] 取得に失敗したときは、前回の値を更新日時付きで示すか「取得失敗」と示す
+- [x] 最初の画面に、現在株価、Bear・Base・Bullのシナリオ理論株価、上昇余地、必要成長率が出る
+- [x] 実績・会社予想・市場予想・独自予想を、色とラベルで区別できる（市場予想の値はV3で接続）
+- [x] 入力を変えると通信なしで再計算する。iPhone幅でも横にはみ出さない
+- [x] 取得に失敗したときは、前回の値を更新日時付きで示すか「取得失敗」と示す
 
 **安全**
-- [ ] 理論株価を変えても、③・段階買付・「今日やること」の株数が変わらない
-- [ ] 他人のアカウントから評価データを読めない（ルールのテスト）
+- [x] 理論株価を変えても、③・段階買付・「今日やること」の株数が変わらない
+- [x] 他人のアカウントから評価データを読めない（ルールのテスト）
 
 ## 11. 追加で調べること
 
