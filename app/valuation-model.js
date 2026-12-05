@@ -138,7 +138,7 @@
 
     // Upside per year, so that different evaluation dates can be compared. Not annualised below one year.
     const yearEnd = fin.annual?.at(-1)?.end.slice(5);
-    const ahead = yearEnd ? (Date.parse(`${settings.fiscalYear}-${yearEnd}`) - Date.parse(fin.source.retrievedAt)) / 864e5 / 365.25 : null;
+    const ahead = yearEnd ? (Date.parse(`${settings.fiscalYear}-${yearEnd}`) - Date.parse(fin.quote?.asOf ?? fin.source.retrievedAt)) / 864e5 / 365.25 : null;
 
     const scenarios = {};
     for (const key of Object.keys(projected)) {
@@ -161,9 +161,11 @@
     }
     // A Bear case that only slows revenue understates the downside.
     const { bear, base } = scenarios;
-    const soft = !bear.result.price || !base.result.price ? [] : [['利益率', bear.margin, base.margin], ['PER', bear.per.value, base.per.value]]
+    const soft = !bear.result.price || !base.result.price ? [] : [['売上成長率', bear.plannedGrowth, base.plannedGrowth],
+      ['利益率', bear.margin, base.margin], ['EPS', bear.row.eps, base.row.eps], ['PER', bear.per.value, base.per.value]]
       .filter(([, a, b]) => a >= b).map(([name]) => name);
     if (soft.length) f.warnings.push(`Bearの${soft.join('と')}がBaseより低くありません。下落局面では、売上の鈍化・利益率の低下・PERの低下が同時に起こりえます`);
+    if (bear.result.price > base.result.price) f.warnings.push('Bearの理論株価がBaseを上回っています。入力を確認してください');
     const stress = stressTest(nowNextFy, projected.base.find(y => y.fiscalYear === settings.fiscalYear + 1)?.eps, price);
     return { ...f, price, need, nowTtm: V.per(price, f.ttm.eps, 'nowTtm', 'GAAP'), nowNextFy, stress, scenarios,
       tax: V.taxSensitivity(f.base, plan('base'), [0.15, 0.21, 0.25]) };

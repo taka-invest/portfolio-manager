@@ -133,8 +133,8 @@
     if (t.reason) return card(title, `<p class="pm-muted">${esc(t.reason)}</p>`);
     const rows = t.rows.map((r, i) => row([`PER −${M.STRESS.compression[i] * 100}%（${times(r[0].per)}）`, ...r.map(x =>
       `${usd(x.price)}<br><small class="${cls(x.upside)}">${pct(x.upside, 0)}</small>`)]));
-    return card(title, `<p class="pm-callout pm-small" data-warn="true">起点は、現在株価÷${c.base.fiscalYear + 1}年度のBaseのEPS＝${times(t.start)}。現在株価から作る値なので、割安かどうかは分かりません。PERが下がらなければ、EPSが伸びた分だけ必ず上がります。</p>`
-      + table(title, ['PERの低下', ...M.STRESS.epsCut.map(x => (x ? `EPSがBaseより${x * 100}%低い` : 'EPSがBaseどおり'))], rows));
+    return card(title, `<p class="pm-callout pm-small" data-warn="true">起点は、現在株価÷${c.base.fiscalYear + 1}年度のBaseのEPS＝${times(t.start)}。現在株価から作る値なので、割安かどうかは分かりません。PERが下がらなければ、EPSが伸びた分だけ必ず上がります。銘柄を比べるときは、評価する年度末をそろえてください。</p>`
+      + table(title, ['PERの低下', ...M.STRESS.epsCut.map(x => (x ? `${s.settings.fiscalYear + 1}年度EPSがBaseより${x * 100}%低い` : `${s.settings.fiscalYear + 1}年度EPSがBaseどおり`))], rows));
   }
 
   function reverse(c) {
