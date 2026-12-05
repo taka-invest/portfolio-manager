@@ -172,3 +172,20 @@ test('valuation view adds splits since the latest filing and guidance; a failure
     if (key === undefined) delete process.env.MASSIVE_API_KEY; else process.env.MASSIVE_API_KEY = key;
   }
 });
+
+test('for the DCF screen: stock-based pay TTM from YTD cash-flow facts, and balance-sheet items with their dates', async () => {
+  const { analyzeFacts } = await load();
+  const sbc = [...ytd('23', [3, 6, 9, 12], ['q1_23', 'q2_23', 'q3_23', 'k23']), ...ytd('24', [4, 8, 12, 16], ['q1_24', 'q2_24', 'q3_24', 'k24'])];
+  const instant = (end, val, filing) => ({ end, val, form: F[filing][0], filed: F[filing][1], accn: F[filing][2] });
+  const facts = { facts: { 'us-gaap': { ...companyfacts.facts['us-gaap'], ShareBasedCompensation: usd(sbc),
+    CashAndCashEquivalentsAtCarryingValue: usd([instant('2024-12-31', 500, 'k24')]),
+    LongTermDebtCurrent: usd([instant('2024-12-31', 20, 'k24')]),
+    ShortTermBorrowings: usd([instant('2023-12-31', 7, 'k23')]) } } };
+  const { quarters, balance } = analyzeFacts(facts);
+  assert.equal(quarters.at(-1).shareBasedCompTtm, 16);
+  assert.equal(quarters.at(-2).shareBasedCompTtm, 4 + 4 + 4 + 3);       // Q4'23 + Q1–Q3'24
+  assert.equal(analyzeFacts(companyfacts).quarters.at(-1).shareBasedCompTtm, null);   // not filed: null, not 0
+  assert.equal(balance.longTermDebtCurrent.val, 20);
+  assert.equal(balance.shortTermBorrowings.end, '2023-12-31');          // the date is kept, so an old value can be left out
+  assert.equal(balance.shortTermInvestments, null);
+});

@@ -49,7 +49,7 @@
     s = { ticker, data: out.data, settings: saved.payload ?? M.defaults(out.data), revision: saved.revision,
       history: saved.history, saveError: saved.error, ownPrice: null, target: null, range: {}, restored: null, dirty: false,
       market: null, marketBasis: null, marketProof: '', marketError: '', typed: [], against: null,               // consensus: this screen only, never saved
-      dcf: { discount: 0.1, terminal: 0.03, years: 10, margin: null, growth: null, cashOwn: null, debtOwn: null } };                           // DCF: this screen only, never saved
+      dcf: { discount: 0.1, terminal: 0.03, years: 10, margin: null, growth: null, sbc: 'deduct', shares: 'diluted', cashOwn: null, debtOwn: null, sharesOwn: null } };                           // DCF: this screen only, never saved
     status('');
     $('pmv-body').hidden = false;
     renderInputs();
@@ -487,55 +487,91 @@
     s.dcf.growth ??= fin(c.scenarios.base?.plannedGrowth) ? round(c.scenarios.base.plannedGrowth) / 100 : null;
     const field = (key, label, scale, step) => `<label>${label}<input type="number" inputmode="decimal" step="${step}" data-dcf="${key}" data-scale="${scale}"
       value="${fin(s.dcf[key]) ? Number((s.dcf[key] / scale).toPrecision(10)) : ''}"></label>`;
-    $('pmv-dcf').innerHTML = card('DCF・Reverse DCF（研究・参考値）', `
-      <p class="pm-muted pm-small">フリーキャッシュフロー（営業CF − 設備投資）を割り引いた参考値です。上のPERによる理論株価とは別の方法で、保存しません。
-        Reverse DCFは、今の株価が「何年間、年何%の売上成長」を織り込んでいるかを逆算します。</p>
+    const choice = (key, label, options) => `<label>${label}<select data-dcf="${key}">${options.map(([v, text]) =>
+      `<option value="${v}"${s.dcf[key] === v ? ' selected' : ''}>${text}</option>`).join('')}</select></label>`;
+    $('pmv-dcf').innerHTML = card('簡易DCF・Reverse DCF（研究・参考値）', `
+      <p class="pm-muted pm-small">フリーキャッシュフロー（営業CF − 設備投資）を割り引いた参考値です。上のPERによる理論株価とは別の方法で、入力は保存しません。
+        Reverse DCFは、ここで決めた割引率・利益率・年数のもとで、今の株価と整合する売上成長率を逆算します。市場が実際に期待している成長率そのものではありません。</p>
       <div class="pmv-fields">
         ${field('discount', '割引率 %', 0.01, 0.1)}${field('terminal', '永久成長率 %', 0.01, 0.1)}${field('years', '予測年数', 1, 1)}
-        ${field('margin', '最終年のFCFマージン %', 0.01, 0.1)}${field('growth', 'DCFの売上成長率（年平均）%', 0.01, 0.1)}
-        ${field('cashOwn', '現金（百万ドル、空欄はSECの値）', 1e6, 1)}${field('debtOwn', '長期借入金（百万ドル、空欄はSECの値）', 1e6, 1)}
+        ${field('margin', '最終年のFCFマージン（株式報酬を引く前）%', 0.01, 0.1)}${field('growth', 'DCFの売上成長率（年平均）%', 0.01, 0.1)}
+        ${choice('sbc', '株式報酬', [['deduct', 'FCFから差し引く'], ['keep', '差し引かない']])}
+        ${choice('shares', '株数', [['diluted', '希薄化後の加重平均株数'], ['outstanding', '発行済株式数（決算書の表紙）']])}
+        ${field('cashOwn', '現金と有価証券（百万ドル、空欄はSECの値）', 1e6, 1)}${field('debtOwn', '借入金（百万ドル、空欄はSECの値）', 1e6, 1)}
+        ${field('sharesOwn', '株数（百万株、空欄は上で選んだ値）', 1e6, 0.1)}
       </div>
       <div id="pmv-dcf-out"></div>`);
+  }
+
+  /** The inputs of one variant: stock-based pay taken out of both FCF margins, or not. */
+  function dcfInputs(f, deduct) {
+    const d = s.dcf, cut = deduct ? f.sbcMargin : 0;
+    const shares = d.sharesOwn ?? (d.shares === 'outstanding' ? f.shares.outstanding : f.shares.diluted);
+    return { revenue: f.revenue, fcfMargin: fin(f.fcfMargin) && fin(cut) ? f.fcfMargin - cut : null, margin: fin(d.margin) && fin(cut) ? d.margin - cut : null,
+      discount: d.discount, terminal: d.terminal, years: d.years, growth: d.growth, cash: d.cashOwn ?? f.cash, debt: d.debtOwn ?? f.debt, shares };
   }
 
   function renderDcfOut(c) {
     if (!$('pmv-dcf-out')) return;
     const f = F.start(s.data, c.base.dilutedShares), now = price(), d = s.dcf;
-    const p = { ...f, discount: d.discount, terminal: d.terminal, years: d.years, margin: d.margin, growth: d.growth, cash: d.cashOwn ?? f.cash, debt: d.debtOwn ?? f.debt };
-    const date = d => (d ? `<br><span class="pm-muted">${esc(d)}時点</span>` : '');
+    const deduct = d.sbc === 'deduct', p = dcfInputs(f, deduct);
+    const at = x => (x ? `<span class="pm-muted">（${esc(x)}時点）</span>` : '');
+    const items = list => list.map(x => `${esc(x.name)} ${x.used ? big(x.val) + at(x.end) : x.val === null ? '<span class="pm-muted">SECに項目なし</span>'
+      : `<span class="pm-muted">使わない（${esc(x.end)}の古い値）</span>`}`).join('<br>');
+    const sharesText = d.sharesOwn ? `${(d.sharesOwn / 1e6).toFixed(1)}百万株 ${tag('own')}` : d.shares === 'outstanding'
+      ? (f.shares.outstanding ? `${(f.shares.outstanding / 1e6).toFixed(1)}百万株（発行済、${esc(f.shares.outstandingAsOf)}）` : '発行済株式数がSECにありません')
+      : `${fin(f.shares.diluted) ? (f.shares.diluted / 1e6).toFixed(1) : '—'}百万株（希薄化後の加重平均、${esc(f.shares.dilutedAsOf ?? '')}期）`;
     const facts = table('DCFの出発点', ['項目', '値'], [
-      row([`売上（直近12か月） ${tag('actual')}`, big(f.revenue) + date(f.asOf)]),
+      row([`売上（直近12か月） ${tag('actual')}`, big(f.revenue) + at(f.asOf)]),
       row([`FCF（直近12か月） ${tag('actual')}`, big(f.fcf) + (fin(f.fcfMargin) ? `（マージン ${plain(f.fcfMargin)}）` : '')]),
-      row([`現金・現金同等物 ${fin(d.cashOwn) ? tag('own') : tag('actual')}`, fin(d.cashOwn) ? big(d.cashOwn) : big(f.cash) + date(f.cashAsOf)]),
-      row([`長期借入金 ${fin(d.debtOwn) ? tag('own') : tag('actual')}`, fin(d.debtOwn) ? big(d.debtOwn) : big(f.debt) + date(f.debtAsOf)]),
-      row(['希薄化後株数', fin(f.shares) ? (f.shares / 1e6).toFixed(1) + '百万株' : '—'])]);
+      row([`株式報酬（直近12か月） ${tag('actual')}`, f.sbc === null ? 'SECに項目なし' : `${big(f.sbc)}（売上の ${plain(f.sbcMargin)}）`]),
+      row([`現金と有価証券 ${fin(d.cashOwn) ? tag('own') : tag('actual')}`, fin(d.cashOwn) ? big(d.cashOwn) : items(f.cashItems)]),
+      row([`借入金 ${fin(d.debtOwn) ? tag('own') : tag('actual')}`, fin(d.debtOwn) ? big(d.debtOwn) : items(f.debtItems)]),
+      row(['株数', sharesText])]);
+    const stop = text => { $('pmv-dcf-out').innerHTML = facts + `<p class="pm-callout pm-small" data-warn="true">計算できません：${esc(text)}</p>`; };
+    if (deduct && f.sbcMargin === null) return stop('株式報酬のデータがないため差し引けません。「株式報酬」を「差し引かない」にしてください');
     const why = F.problem(p);
-    if (why) { $('pmv-dcf-out').innerHTML = facts + `<p class="pm-callout pm-small" data-warn="true">計算できません：${esc(why)}</p>`; return; }
+    if (why) return stop(why);
     const growth = x => (x.reason ? `<span class="pm-muted">${esc(x.reason)}</span>` : x.below !== undefined ? `${pct(x.below, 0)}未満`
       : x.above !== undefined ? `${pct(x.above, 0)}超` : `年平均 ${pct(x.growth)}`);
-    const back = F.implied(p, now), v = F.value(p);
-    const reverse = `<h4>Reverse DCF：今の株価が織り込む売上成長率</h4>
-      <p>${now ? `株価 ${usd(now)} は、${p.years}年間 <b>${growth(back)}</b> の売上成長を織り込んでいます（FCFマージンが${plain(p.margin)}まで動き、割引率${plain(p.discount)}・永久成長率${plain(p.terminal)}の場合）。` : '株価がないため逆算できません。'}</p>
-      ${now ? table('織り込む売上成長率（予測年数×割引率）', ['予測年数', ...[-0.02, 0, 0.02].map(d => `割引率 ${plain(p.discount + d)}`)],
-    F.impliedTable(p, now).map(r => row([`${r.years}年`, ...r.cells.map(growth)]))) : ''}`;
+    const both = [['株式報酬を引く前のFCF', false], ['株式報酬を引いたFCF', true]].filter(([, cut]) => !cut || f.sbcMargin !== null)
+      .map(([name, cut]) => {
+        const q = dcfInputs(f, cut), back = now ? F.implied(q, now) : null, scale = back?.growth != null ? F.value({ ...q, growth: back.growth }) : null;
+        return row([name + (cut === deduct ? '（下の表）' : ''), back ? growth(back) : '—', scale ? `約${scale.revenueMultiple.toFixed(1)}倍（${big(scale.finalRevenue)}）` : '—',
+          scale ? big(scale.finalFcf) : '—']);
+      });
+    const v = F.value(p), shown = v.rows ? v : null;
+    const reverse = `<h4>Reverse DCF：今の株価と整合する売上成長率</h4>
+      ${now ? `<p class="pm-small">株価 ${usd(now)}、${p.years}年間、FCFマージンが最終年に${plain(d.margin)}（株式報酬を引く前）、割引率${plain(p.discount)}・永久成長率${plain(p.terminal)}の場合です。</p>
+      ${table('今の株価と整合する売上成長率', ['FCFの定義', '売上成長率', `${p.years}年後の売上（今の何倍か）`, `${p.years}年後のFCF`], both)}
+      ${table('整合する売上成長率（予測年数×割引率）', ['予測年数', ...[-0.02, 0, 0.02].map(x => `割引率 ${plain(p.discount + x)}`)],
+    F.impliedTable(p, now).map(r => row([`${r.years}年`, ...r.cells.map(growth)])))}` : '<p>株価がないため逆算できません。</p>'}`;
+    const warn = [shown?.terminalShare >= 0.8 ? `企業価値の${plain(shown.terminalShare)}が${p.years}年目より先の分で、長期の前提に強く依存しています。` : '',
+      shown?.debtShare >= 0.2 ? `借入金が企業価値の${plain(shown.debtShare)}あります。この簡易モデルは支払利息を差し引いたFCFを使うため、借入の多い企業では信頼性が下がります。` : '']
+      .filter(Boolean).map(t => `<p class="pm-callout pm-small" data-warn="true">${esc(t)}</p>`).join('');
     const dcf = `<h4>DCF：入力した成長率での1株あたり価値</h4>
       <p>${v.reason ? esc(v.reason) : `<b>${usd(v.price)}</b>${now ? `（現在株価との差 <span class="${cls(v.price / now - 1)}">${pct(v.price / now - 1)}</span>）` : ''}。
         ${v.explicitPv < 0 ? `予測期間${p.years}年のFCFの現在価値はマイナスで、価値はすべて${p.years}年目より先（永久成長）の分です。`
-    : `企業価値のうち <b>${plain(v.terminalShare)}</b> が${p.years}年目より先（永久成長）の分です。`}`}</p>
-      ${v.reason ? '' : table('1株あたり価値（割引率×永久成長率）', ['割引率', ...[-0.01, 0, 0.01].map(d => `永久成長率 ${plain(p.terminal + d)}`)],
+    : `企業価値のうち <b>${plain(v.terminalShare)}</b> が${p.years}年目より先（永久成長）の分です。`}
+        ${p.years}年後の売上は今の約${v.revenueMultiple.toFixed(1)}倍です。`}</p>${warn}
+      ${v.reason ? '' : table('1株あたり価値（割引率×永久成長率）', ['割引率', ...[-0.01, 0, 0.01].map(x => `永久成長率 ${plain(p.terminal + x)}`)],
     F.valueTable(p).map(r => row([plain(r.discount), ...r.cells.map(x => (x.reason ? '—' : usd(x.price)))])))}`;
     $('pmv-dcf-out').innerHTML = facts + reverse + dcf + `<ul class="pm-muted pm-small">
-      <li>FCFから株式報酬を差し引いていません。株式報酬が多い企業では価値を高めに出します。</li>
-      <li>現金は現金・現金同等物だけで、短期の有価証券は含みません。借入は長期借入金（固定負債）だけで、1年以内に返す分・リース・短期借入金は含みません。</li>
-      <li>株数は今の希薄化後株数のままで、今後の増減は入れていません。期末に割り引く2段階モデルです。</li>
+      <li>簡易FCFベースのDCFです。営業CFは支払利息を差し引いた後の値なので、割引率は厳密な資本コスト（WACC）ではありません。</li>
+      <li>株式報酬を差し引く場合は、今の売上比のまま将来も差し引き、株数は増やしません（二重に数えないため）。差し引かない場合、将来の希薄化は入っていません。</li>
+      <li>現金と借入は、現金と同じ決算日の貸借対照表にある項目だけを使います。リース負債は含みません。</li>
       <li>高成長企業では価値の大半が遠い将来の分になり、割引率と永久成長率の小さな違いで大きく変わります。参考値として見てください。</li></ul>`;
+    return undefined;
   }
 
   function changeDcf(e) {
     const key = e.target.dataset.dcf;
-    if (!key || e.type !== 'input') return;
-    const raw = e.target.value.trim(), n = raw === '' ? null : Number(raw) * Number(e.target.dataset.scale);
-    s.dcf[key] = key === 'years' ? (n === null ? null : Math.round(n)) : n === null || !Number.isFinite(n) ? null : Number(n.toPrecision(12));
+    if (!key || (e.type !== 'input' && e.target.tagName !== 'SELECT')) return;
+    if (e.target.tagName === 'SELECT') s.dcf[key] = e.target.value;
+    else {
+      const raw = e.target.value.trim(), n = raw === '' ? null : Number(raw) * Number(e.target.dataset.scale);
+      s.dcf[key] = key === 'years' ? (n === null ? null : Math.round(n)) : n === null || !Number.isFinite(n) ? null : Number(n.toPrecision(12));
+    }
     renderDcfOut(M.compute(s.data, s.settings, price()));
   }
 
@@ -626,6 +662,7 @@
   function init() {
     $('pmv-across').addEventListener('click', compareAll);
     $('pmv-dcf').addEventListener('input', changeDcf);
+    $('pmv-dcf').addEventListener('change', e => { if (e.target.tagName === 'SELECT') changeDcf(e); });
     $('pmv-across-out').addEventListener('click', e => {
       const b = e.target.closest('button[data-open]');
       if (!b) return;

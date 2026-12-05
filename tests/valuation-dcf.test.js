@@ -56,14 +56,30 @@ test('missing or unusable inputs give a reason, never a number', () => {
   }
 });
 
-test('start: the figures of the latest quarter and balance sheet, nothing filled in', () => {
-  const fin = { quarters: [{ end: '2026-09-30', revenueTtm: 4e9, fcfTtm: 1e9 }],
-    balance: { cash: { end: '2026-09-30', val: 2e9 }, longTermDebt: null } };
+test('start: the latest quarter and the balance sheet of the cash date; older items are not used, nothing filled in', () => {
+  const at = (end, val, tag) => ({ end, val, tag });
+  const fin = { quarters: [{ end: '2026-09-30', revenueTtm: 4e9, fcfTtm: 1e9, shareBasedCompTtm: 4e8 }],
+    sharesOutstanding: { end: '2026-10-30', val: 4.8e8 },
+    balance: { cash: at('2026-09-30', 2e9), shortTermInvestments: at('2026-09-30', 1e9), longTermDebt: at('2021-12-31', 0, 'LongTermDebtNoncurrent'),
+      longTermDebtCurrent: at('2026-09-30', 3e8), shortTermBorrowings: null } };
   const f = F.start(fin, 5e8);
-  assert.deepEqual([f.revenue, f.fcf, f.fcfMargin, f.cash, f.debt, f.shares], [4e9, 1e9, 0.25, 2e9, null, 5e8]);
-  assert.match(F.value({ ...BASE, ...f }).reason, /借入金/);
+  assert.deepEqual([f.revenue, f.fcf, f.fcfMargin, f.sbcMargin, f.cash, f.debt], [4e9, 1e9, 0.25, 0.1, 3e9, null]);   // 2021 debt: not used
+  assert.deepEqual([f.shares.diluted, f.shares.outstanding], [5e8, 4.8e8]);
+  assert.deepEqual(f.debtItems.map(x => x.used), [false, true, false]);
+  assert.match(F.value({ ...BASE, cash: f.cash, debt: f.debt }).reason, /借入金/);
+  fin.balance.longTermDebt = at('2026-09-30', 2e9, 'LongTermDebtNoncurrent');
+  assert.equal(F.start(fin, 5e8).debt, 2.3e9);                                        // long-term + due within a year
+  fin.balance.longTermDebt = at('2026-09-30', 2.3e9, 'LongTermDebt');
+  assert.equal(F.start(fin, 5e8).debt, 2.3e9);                                        // the total tag already includes it
   const bank = F.start({ quarters: [{ end: '2026-09-30', revenueTtm: 4e9, fcfTtm: null }], balance: {} }, 5e8);
-  assert.equal(bank.fcfMargin, null);
+  assert.deepEqual([bank.fcfMargin, bank.cash, bank.sbcMargin], [null, null, null]);
+});
+
+test('bounds: growth of −100% or less, and a negative value per share, are not shown as prices', () => {
+  assert.match(F.value({ ...BASE, growth: -1 }).reason, /−100%/);
+  const v = F.value({ ...BASE, debt: 1e13 });
+  assert.equal(v.price, null);
+  assert.match(v.reason, /マイナス/);
 });
 
 test('early losses can make the implied growth ambiguous: then no answer', () => {
@@ -72,5 +88,5 @@ test('early losses can make the implied growth ambiguous: then no answer', () =>
   const r = F.implied(p, F.value({ ...p, growth: 0.3 }).price);
   assert.equal(r.growth, null);
   assert.equal(r.below, undefined);                                                           // not "below -50%"
-  assert.match(r.reason, /一つに決まりません/);
+  assert.match(r.reason, /安全に逆算できません/);
 });
