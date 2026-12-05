@@ -16,6 +16,11 @@ test('value by hand: one year, constant margin', () => {
   near(v.terminalShare, tv / (fcf + tv), 1e-12);
 });
 
+test('losses in the forecast years: the whole value is beyond them', () => {
+  const v = F.value({ ...BASE, fcfMargin: -1, margin: 0.1, years: 5 });
+  assert.ok(v.explicitPv < 0 && v.terminalShare > 1);
+});
+
 test('the margin moves in a straight line to the target', () => {
   const v = F.value(BASE);
   near(v.rows[0].margin, 0.21);

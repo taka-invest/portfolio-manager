@@ -520,12 +520,13 @@
     F.impliedTable(p, now).map(r => row([`${r.years}年`, ...r.cells.map(growth)]))) : ''}`;
     const dcf = `<h4>DCF：入力した成長率での1株あたり価値</h4>
       <p>${v.reason ? esc(v.reason) : `<b>${usd(v.price)}</b>${now ? `（現在株価との差 <span class="${cls(v.price / now - 1)}">${pct(v.price / now - 1)}</span>）` : ''}。
-        企業価値のうち <b>${plain(v.terminalShare)}</b> が${p.years}年目より先（永久成長）の分です。`}</p>
+        ${v.explicitPv < 0 ? `予測期間${p.years}年のFCFの現在価値はマイナスで、価値はすべて${p.years}年目より先（永久成長）の分です。`
+    : `企業価値のうち <b>${plain(v.terminalShare)}</b> が${p.years}年目より先（永久成長）の分です。`}`}</p>
       ${v.reason ? '' : table('1株あたり価値（割引率×永久成長率）', ['割引率', ...[-0.01, 0, 0.01].map(d => `永久成長率 ${plain(p.terminal + d)}`)],
     F.valueTable(p).map(r => row([plain(r.discount), ...r.cells.map(x => (x.reason ? '—' : usd(x.price)))])))}`;
     $('pmv-dcf-out').innerHTML = facts + reverse + dcf + `<ul class="pm-muted pm-small">
       <li>FCFから株式報酬を差し引いていません。株式報酬が多い企業では価値を高めに出します。</li>
-      <li>現金は現金・現金同等物だけで、短期の有価証券は含みません。借入は長期借入金だけで、リースや短期借入金は含みません。</li>
+      <li>現金は現金・現金同等物だけで、短期の有価証券は含みません。借入は長期借入金（固定負債）だけで、1年以内に返す分・リース・短期借入金は含みません。</li>
       <li>株数は今の希薄化後株数のままで、今後の増減は入れていません。期末に割り引く2段階モデルです。</li>
       <li>高成長企業では価値の大半が遠い将来の分になり、割引率と永久成長率の小さな違いで大きく変わります。参考値として見てください。</li></ul>`;
   }
