@@ -85,7 +85,7 @@ service cloud.firestore {
         && validTicker(ticker)
         && request.resource.data.keys().hasOnly(['payload', 'revision', 'updatedAt'])
         && request.resource.data.payload.keys().hasOnly(['schema', 'valuationMethod', 'epsBasis', 'calculationMode',
-          'perBasis', 'fiscalYear', 'compression', 'base', 'scenarios'])
+          'perBasis', 'fiscalYear', 'growthModel', 'base', 'scenarios'])
         && request.resource.data.payload.schema == 1
         && request.resource.data.payload.calculationMode in ['simple', 'detailed']
         && request.resource.data.payload.scenarios.keys().hasOnly(['bear', 'base', 'bull', 'superBull'])

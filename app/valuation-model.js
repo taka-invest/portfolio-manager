@@ -6,10 +6,11 @@
   const V = typeof module === 'object' && module.exports ? require('../research/valuation.js') : root.PMValuation;
   const SCHEMA = 1;
   const KEYS = ['bear', 'base', 'bull', 'superBull'];
-  // Actual growth against model B in past filings: 10% and 90% points (scripts/valuation-backtest.mjs).
-  const EXTRAPOLATION_RANGE = { bear: 0.824, base: 1, bull: 1.148 };
-  const DECAY = 0.7;        // provisional: growth kept from one year to the next
-  const COMPRESSION = 0.2;  // provisional: common PER compression of the stress test
+  // Where next year's actual revenue fell against each model in past filings: 10% and 90% points
+  // (205 company-years, scripts/valuation-backtest.mjs). One year ahead only, revenue only.
+  const EXTRAPOLATION = { A: [0.773, 1.182], B: [0.824, 1.148], E: [0.742, 1.175], F: [0.852, 1.28] };
+  const DECAY = 0.7;        // assumption, not measured: growth kept from one year to the next
+  const STRESS = { compression: [0, 0.3, 0.5, 0.7], epsCut: [0, 0.2, 0.4] };
   const finite = v => typeof v === 'number' && Number.isFinite(v);
   const sum = list => (list.every(finite) ? list.reduce((s, v) => s + v, 0) : null);
   const ratio = (a, b) => (finite(a) && b > 0 ? a / b : null);
@@ -74,30 +75,55 @@
       dilutedWeightedAverageShares: null, projectedOutstandingShares: null } });
 
   /**
-   * Starting values: mechanical extrapolation of reported figures, never a forecast.
-   * What the filings do not give (tax rate, non-operating items, own PER) stays empty.
+   * Starting values taken from reported figures. Growth and PER decide the result, so the owner
+   * chooses them; what the filings do not give (tax rate, non-operating items) also stays empty.
    */
   function defaults(fin) {
-    const f = facts(fin), growth = f.ext.models?.B?.growth ?? null;
-    const baseYear = f.base.fiscalYear ?? Number((f.latest?.end ?? fin.source.retrievedAt).slice(0, 4));
-    const scenario = key => {
-      let g = finite(growth) ? (1 + growth) * EXTRAPOLATION_RANGE[key] - 1 : null, shares = f.base.dilutedShares;
+    const f = facts(fin), baseYear = f.base.fiscalYear ?? Number((f.latest?.end ?? fin.source.retrievedAt).slice(0, 4));
+    const scenario = () => {
+      let shares = f.base.dilutedShares;
       const years = [1, 2].map(i => {
         const y = blankYear(baseYear + i);
-        y.revenueGrowth = round(g, 3);
         y.simple = { netMargin: round(f.ttm.netMargin, 3), shareChange: round(f.shareChange, 3) };
         shares = finite(shares) && finite(f.shareChange) ? shares * (1 + y.simple.shareChange) : null;
         y.detailed.operatingMargin = round(f.ttm.operatingMargin, 3);
         y.detailed.dilutedWeightedAverageShares = round(shares, 0);
-        g = finite(g) ? g * DECAY : null;
         return y;
       });
       return { years, forwardPer: null, reason: '' };
     };
     return { schema: SCHEMA, valuationMethod: 'forwardPe', epsBasis: 'GAAP', calculationMode: 'simple', perBasis: 'evalNextFy',
-      fiscalYear: baseYear + 1, compression: COMPRESSION,
+      fiscalYear: baseYear + 1, growthModel: null,
       base: { fiscalYear: null, revenue: null, dilutedShares: null, guidance: null },
-      scenarios: { bear: scenario('bear'), base: scenario('base'), bull: scenario('bull') } };
+      scenarios: { bear: scenario(), base: scenario(), bull: scenario() } };
+  }
+
+  /** Settings with every scenario's growth set from one extrapolation model (A, B, E or F). */
+  function applyGrowth(fin, settings, model) {
+    const next = clone(settings), f = facts(fin, settings), growth = f.ext.models?.[model]?.growth;
+    next.growthModel = EXTRAPOLATION[model] && finite(growth) ? model : null;
+    if (!next.growthModel) return next;
+    const [low, high] = EXTRAPOLATION[model], range = { bear: low, base: 1, bull: high, superBull: high };
+    for (const key of Object.keys(next.scenarios)) {
+      let g = (1 + growth) * range[key] - 1;
+      for (const fy of yearsNeeded(f.base.fiscalYear, settings)) {
+        const years = next.scenarios[key].years;
+        if (!years.some(y => y.fiscalYear === fy)) years.push(blankYear(fy));
+        years.find(y => y.fiscalYear === fy).revenueGrowth = round(g, 3);
+        g *= DECAY;
+      }
+    }
+    return next;
+  }
+
+  /**
+   * Common stress test for comparing stocks: today's PER on next year's EPS, compressed, with lower
+   * earnings at the same time. It starts from the market price, so it is never a valuation.
+   */
+  function stressTest(start, eps, price) {
+    const pers = STRESS.compression.map(c => V.compressedPer(start, c));
+    if (!pers[0].value || !(eps > 0)) return { reason: pers[0].reason ?? 'EPSが計算できない', rows: [] };
+    return { start: start.value, eps, reason: null, rows: V.epsPerMatrix(STRESS.epsCut.map(c => eps * (1 - c)), pers.map(p => p.value), price) };
   }
 
   /** Everything the screen shows. price may be null. */
@@ -109,14 +135,17 @@
     for (const key of KEYS) if (settings.scenarios[key]) projected[key] = V.project(f.base, plan(key));
     const nextYear = projected.base?.find(y => y.fiscalYear === f.base.fiscalYear + 1);
     const nowNextFy = V.per(price, nextYear?.eps, 'nowNextFy', settings.epsBasis);
-    const stress = V.compressedPer(nowNextFy, settings.compression);
+
+    // Upside per year, so that different evaluation dates can be compared. Not annualised below one year.
+    const yearEnd = fin.annual?.at(-1)?.end.slice(5);
+    const ahead = yearEnd ? (Date.parse(`${settings.fiscalYear}-${yearEnd}`) - Date.parse(fin.source.retrievedAt)) / 864e5 / 365.25 : null;
 
     const scenarios = {};
     for (const key of Object.keys(projected)) {
       const s = settings.scenarios[key], years = projected[key];
       const per = finite(s.forwardPer)
         ? V.ownPer(s.forwardPer, { basis: settings.perBasis, accounting: settings.epsBasis, rationale: s.reason })
-        : settings.perBasis === 'evalNextFy' ? stress : { value: null, reason: '評価年度のEPS基準では、PERの入力が必要' };
+        : { value: null, reason: 'PERが未入力' };
       const epsYear = settings.fiscalYear + (settings.perBasis === 'evalNextFy' ? 1 : 0);
       const input = plan(key).years.find(y => y.fiscalYear === epsYear), row = years.find(y => y.fiscalYear === epsYear);
       const outstanding = plan(key).years.find(y => y.fiscalYear === settings.fiscalYear)?.detailed?.projectedOutstandingShares;
@@ -125,26 +154,32 @@
       const reverse = { plan: { mode, shares: row?.shares, [mode]: input?.[mode] }, baseRevenue: f.base.revenue,
         years: epsYear - f.base.fiscalYear, plannedRevenue: row?.revenue, plannedEps: row?.eps };
       scenarios[key] = { years, per, result, reverse, epsYear, row,
+        margin: mode === 'simple' ? input?.simple.netMargin : input?.detailed.operatingMargin,
+        perYear: finite(result.upside) && ahead >= 1 ? (1 + result.upside) ** (1 / ahead) - 1 : null,
         plannedGrowth: row?.revenue > 0 && reverse.years > 0 ? (row.revenue / f.base.revenue) ** (1 / reverse.years) - 1 : null,
         required: V.requiredFor({ ...reverse, targetPrice: price, per: per.value }) };
     }
+    // A Bear case that only slows revenue understates the downside.
+    const { bear, base } = scenarios;
+    const soft = !bear.result.price || !base.result.price ? [] : [['利益率', bear.margin, base.margin], ['PER', bear.per.value, base.per.value]]
+      .filter(([, a, b]) => a >= b).map(([name]) => name);
+    if (soft.length) f.warnings.push(`Bearの${soft.join('と')}がBaseより低くありません。下落局面では、売上の鈍化・利益率の低下・PERの低下が同時に起こりえます`);
+    const stress = stressTest(nowNextFy, projected.base.find(y => y.fiscalYear === settings.fiscalYear + 1)?.eps, price);
     return { ...f, price, need, nowTtm: V.per(price, f.ttm.eps, 'nowTtm', 'GAAP'), nowNextFy, stress, scenarios,
       tax: V.taxSensitivity(f.base, plan('base'), [0.15, 0.21, 0.25]) };
   }
 
   /**
    * One history entry: the inputs, the minimum of reported figures needed to recompute them, and the
-   * results. The market price, and anything it can be derived from, is left out until the provider's
-   * terms allow storing it: a stress-test PER therefore leaves its value and price empty.
+   * results. The market price, and anything it can be derived from (upside, stress test), is left out
+   * until the provider's terms allow storing it.
    */
   function snapshot(fin, settings, reason, engineVersion = V.ENGINE_VERSION) {
     const c = compute(fin, settings), l = c.latest;
     const used = (fin.quarters ?? []).slice(-5);
     const outputs = {};
     for (const [key, s] of Object.entries(c.scenarios)) {
-      const own = s.per.method === 'own';
-      outputs[key] = { perMethod: finite(settings.scenarios[key].forwardPer) ? 'own' : 'compression', epsFiscalYear: s.epsYear,
-        per: own ? s.per.value : null, eps: s.row?.eps ?? null, theoreticalPrice: own ? s.result.price : null,
+      outputs[key] = { epsFiscalYear: s.epsYear, per: s.per.value, eps: s.row?.eps ?? null, theoreticalPrice: s.result.price,
         years: s.years.map(y => ({ fiscalYear: y.fiscalYear, revenue: y.revenue, netIncome: y.netIncome, shares: y.shares, eps: y.eps })) };
     }
     return clone({ schema: SCHEMA, engineVersion, extractorVersion: fin.extractorVersion ?? 'unversioned', reason,
@@ -153,7 +188,7 @@
       base: { ...c.base, ttm: c.ttm }, inputs: settings, outputs });
   }
 
-  const api = { SCHEMA, KEYS, EXTRAPOLATION_RANGE, DECAY, facts, yearsNeeded, blankYear, defaults, compute, snapshot, clone };
+  const api = { SCHEMA, EXTRAPOLATION, DECAY, STRESS, facts, yearsNeeded, blankYear, defaults, applyGrowth, compute, snapshot, clone };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.PMValuationModel = api;
 })(globalThis);

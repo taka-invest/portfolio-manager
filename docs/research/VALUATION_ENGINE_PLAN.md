@@ -226,7 +226,7 @@ users/{uid}/valuations/{ticker}                  本人のみ読み書き、削�
   revision, updatedAt                            別の端末の保存を上書きしないための番号
   payload
     schema, valuationMethod（forwardPe）, epsBasis（GAAP）
-    calculationMode（simple | detailed）, perBasis, fiscalYear（評価する年度末）, compression
+    calculationMode（simple | detailed）, perBasis, fiscalYear（評価する年度末）, growthModel
     base       { fiscalYear, revenue, dilutedShares, guidance }   手入力した値だけ。なければSECの値
     scenarios.{bear|base|bull|superBull}
       years[]  { fiscalYear, revenueGrowth, simple{…}, detailed{…} }   両モードの入力を残す
@@ -241,8 +241,10 @@ users/{uid}/valuations/{ticker}/snapshots/{id}   追記のみ（変更・削除�
 
 - 金額はUSD、株数は株、比率は小数（0.35＝35%）に統一し、表示のときだけ変換する
 - 保存はV2から始める。**SECの提出番号に加えて、計算に使った最小限の財務値も残す。** 抽出の処理が後で変わっても、当時の計算を再現できる。SECデータの全文は保存しない
-- 市場予想・株価・それらから計算した値（上昇余地、共通圧縮のPERと理論株価）は保存しない。ルールにも保存先の項目がない。提供元の規約を確認できたら有効にする
-- 初期値は機械的外挿で作る。売上成長率は、Baseがモデル B、BearとBullは過去205年度で実績がBから外れた幅の10%点（0.824倍）と90%点（1.148倍）。翌年以降は0.7倍に逓減。税率やPERなど、決算書から決められない値は空欄にする
+- 市場予想・株価・それらから計算した値（上昇余地、ストレステスト）は保存しない。ルールにも保存先の項目がない。提供元の規約を確認できたら有効にする
+- **成長率とPERは、利用者が選ぶまで空欄にする。** どちらも結果を大きく左右し、初期値を入れると利用者がそれに引きずられるため。PERが空欄なら理論株価を出さず、現在株価に必要なPERと成長率を示す
+- 売上成長率の出発点はモデルA・B・E・Fから選べる。BearとBullは、過去205年度に翌年の売上が各モデルから外れた幅（10%点・90%点）。2年目以降は成長率を0.7倍ずつ減らす仮の前提で、確率を示す幅ではない
+- 一律のPER圧縮は「共通ストレステスト」として分ける。現在株価から作る値なので、割安・割高は判断できない
 - すべての値に `actual`（実績）・`guidance`（会社予想）・`consensus`（市場予想）・`own`（独自）の区分、出典、基準日を付ける
 
 ## 8. 既存機能への影響とリスク

@@ -32,6 +32,15 @@ async function open(page, { response = company(), saved = null, broken = false }
   return calls;
 }
 const fits = page => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+/** The two choices that decide the result: growth, then PER with its reasoning. */
+async function assume(page, pers = { bear: '15', base: '25', bull: '30' }) {
+  await page.getByLabel('売上成長率の出発点').selectOption('B');
+  for (const [key, per] of Object.entries(pers)) {
+    const f = page.locator(`.pmv-scenario[data-scenario=${key}]`);
+    await f.getByLabel('PER（倍）').fill(per);
+    await f.getByLabel(/PERの根拠/).fill('同業の水準');
+  }
+}
 const card = (page, key) => page.locator(`.pmv-card[data-scenario=${key}]`);
 
 test('shows price, three scenarios, upside and required growth; typing recalculates without a request', async ({ page }) => {
@@ -39,19 +48,27 @@ test('shows price, three scenarios, upside and required growth; typing recalcula
   page.on('pageerror', e => errors.push(e.message));
   const calls = await open(page);
   await expect(page.locator('#pmv-price')).toHaveText('$100.00');
+  // Before the owner's choices there is no price, only what today's price requires.
+  await expect(card(page, 'base').locator('strong')).toHaveText('—');
+  await expect(page.locator('#pmv-summary')).toContainText('①売上成長率');
+  await expect(page.locator('#pmv-summary')).toContainText(/この株価に必要な売上成長率は 年平均 [+-]/);
+  await expect(page.getByRole('region', { name: 'PERごとの必要な売上成長率' })).toContainText(/[+-][\d.]+%/);
+  await page.getByLabel('売上成長率の出発点').selectOption('B');
+  await expect(card(page, 'base')).toContainText('PERが未入力');
+  await expect(card(page, 'base')).toContainText(/現在株価に必要なPER [\d.]+倍/);
+  await expect(card(page, 'base').locator('strong')).toHaveText('—');
+  await assume(page);
   for (const key of ['bear', 'base', 'bull']) {
     await expect(card(page, key).locator('strong')).toHaveText(/^\$[\d,.]+$/);
     await expect(card(page, key)).toContainText(/上昇余地 [+-]?[\d.]+%/);
-    await expect(card(page, key)).toContainText(/必要な売上成長率 年[+-][\d.]+%/);
+    await expect(card(page, key)).toContainText(/必要な売上成長率 年平均 [+-][\d.]+%/);
   }
-  await expect(page.locator('#pmv-summary')).toContainText('予測ではありません');
   await expect(page.locator('#pmv-summary')).toContainText('Acme <b>Inc</b>');           // escaped
   const before = calls.length, base = page.locator('.pmv-scenario[data-scenario=base]');
-  await base.getByLabel('PER（倍）').fill('25');
+  await base.getByLabel(/PERの根拠/).fill('');
   await expect(card(page, 'base')).toContainText('PERの根拠が未入力');
   await base.getByLabel(/PERの根拠/).fill('同業の水準');
-  await expect(card(page, 'base')).toContainText('× 25.0倍');
-  await expect(page.locator('#pmv-summary')).toContainText('シナリオ同士の株価は比べられません');
+  await expect(card(page, 'base')).toContainText('× PER 25.0倍');
   const first = await card(page, 'base').locator('strong').textContent();
   await base.getByLabel('純利益率 %').first().fill('10');                                  // 2027: not the year the PER uses
   await expect(card(page, 'base').locator('strong')).toHaveText(first);
@@ -62,6 +79,10 @@ test('shows price, three scenarios, upside and required growth; typing recalcula
   await page.keyboard.type('321');
   await expect(page.locator('#pmv-detail')).toContainText('$321.00');
   await expect(base.getByLabel('純利益率 %').last()).toHaveValue('10');
+  await page.getByLabel('感応度表：PERの下限').fill('10');
+  await page.getByLabel('感応度表：PERの上限').fill('30');
+  await expect(page.getByRole('region', { name: '感応度表（EPS×PER）' })).toContainText('現在株価になるPER');
+  await expect(page.getByRole('region', { name: '感応度表（EPS×PER）' }).locator('tbody th').first()).toHaveText('10.0倍');
   expect(calls.length).toBe(before);
   expect(await fits(page)).toBe(true);
   expect(errors).toEqual([]);
@@ -71,6 +92,7 @@ test('detailed mode is chosen explicitly, saved with its history entry and resto
   await open(page);
   await page.getByLabel('計算モード').selectOption('detailed');
   await expect(card(page, 'base')).toContainText('—');
+  await page.getByLabel('売上成長率の出発点').selectOption('B');
   const base = page.locator('.pmv-scenario[data-scenario=base]');
   for (const [label, value] of [[/営業外損益/, '10'], [/実効税率/, '20'], [/普通株主への調整/, '-5'], [/加重平均株数/, '100']])
     for (const f of await base.getByLabel(label).all()) await f.fill(value);
@@ -96,6 +118,7 @@ test('detailed mode is chosen explicitly, saved with its history entry and resto
   await again.getByLabel('計算モード').selectOption('simple');
   again.on('dialog', d => d.accept());
   await again.getByRole('button', { name: '前提を読み込む' }).click();
+  await expect(again.locator('#pmv-summary')).toContainText('計算し直しています');
   await expect(card(again, 'base').locator('strong')).toHaveText(price);
 });
 
@@ -108,6 +131,7 @@ test('failures are named: no data, no price, and unreadable settings cannot be o
   await expect(second.locator('#pmv-price')).toHaveText('取得失敗');
   await expect(second.getByRole('button', { name: '保存して履歴に残す' })).toBeDisabled();
   await second.locator('#pmv-base summary').click();
+  await assume(second);
   await second.getByLabel(/現在株価（手入力/).fill('50');
   await expect(second.locator('#pmv-price')).toHaveText('$50.00');
   await expect(card(second, 'base').locator('strong')).toHaveText(/^\$/);
@@ -119,6 +143,7 @@ test('changing and saving a valuation leaves the portfolio and trade plans untou
   const look = () => page.evaluate(() => JSON.stringify([window.PMApp.state(), Object.entries(localStorage).sort(),
     ...['today', 'allocation', 'rebalance', 'after'].map(id => document.getElementById(id).textContent)]));
   const before = await look();
+  await assume(page);
   await page.locator('.pmv-scenario[data-scenario=base]').getByLabel('売上成長率 %').first().fill('500');
   await page.getByLabel('分析の根拠・メモ').fill('x');
   await page.getByRole('button', { name: '保存して履歴に残す' }).click();

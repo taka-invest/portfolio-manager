@@ -169,7 +169,7 @@ test('research results: the owner can read their own, nobody can write, others c
 });
 
 const valuation = (extra = {}) => ({ schema: 1, valuationMethod: 'forwardPe', epsBasis: 'GAAP', calculationMode: 'simple', perBasis: 'evalNextFy',
-  fiscalYear: 2027, compression: 0.2, base: {}, scenarios: { bear: {}, base: {}, bull: {} }, ...extra });
+  fiscalYear: 2027, growthModel: 'B', base: {}, scenarios: { bear: {}, base: {}, bull: {} }, ...extra });
 const valuationRef = (db, uid = OWNER, t = 'PLTR') => doc(db, 'users', uid, 'valuations', t);
 const snap = (extra = {}) => ({ schema: 1, createdAt: serverTimestamp(), engineVersion: '1.0.0', extractorVersion: '1.0.0', reason: 'test',
   source: {}, base: {}, inputs: valuation(), outputs: {}, ...extra });

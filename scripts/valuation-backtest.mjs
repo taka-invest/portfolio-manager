@@ -59,8 +59,11 @@ report('全体', rows);
 report('基準年の成長率が30%以上', rows.filter(r => r.growth >= 0.3));
 const mine = new Set(DEFAULT.slice(0, 7));
 report('保有銘柄のみ', rows.filter(r => mine.has(r.t)));
-// How far actual growth fell from model B: (1 + actual) / (1 + predicted). The screen's starting
-// Bear / Bull growth uses the 10% and 90% points (EXTRAPOLATION_RANGE in app/valuation-model.js).
-const ratios = rows.map(r => r.e.B).filter(v => v !== null).map(e => 1 / (1 + e)).sort((a, b) => a - b);
-console.log('\nモデルBに対する実績の比（' + ratios.length + '年度）：' +
-  [0.1, 0.25, 0.5, 0.75, 0.9].map(p => `${p * 100}%点 ${ratios[Math.floor((ratios.length - 1) * p)]?.toFixed(3)}`).join('、'));
+// How far actual revenue fell from each model: (1 + actual) / (1 + predicted). The starting Bear / Bull
+// growth on the screen uses the 10% and 90% points (EXTRAPOLATION in app/valuation-model.js). Each model
+// keeps every year it can predict, so the sample can be larger than in the comparison above.
+console.log('\nモデルに対する実績の比');
+for (const m of ['A', 'B', 'E', 'F0.7']) {
+  const ratios = rows.map(r => r.e[m]).filter(v => v !== null).map(e => 1 / (1 + e)).sort((a, b) => a - b);
+  console.log(m.padEnd(5), ratios.length + '年度', [0.1, 0.5, 0.9].map(p => `${p * 100}%点 ${ratios[Math.floor((ratios.length - 1) * p)]?.toFixed(3)}`).join('、'));
+}
