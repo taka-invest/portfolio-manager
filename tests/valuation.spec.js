@@ -4,7 +4,7 @@ const { test, expect } = require('@playwright/test');
 const D = require('../app/data.js');
 const company = require('./fixtures/valuation-company.js');
 
-async function open(page, { response = company(), saved = null, broken = false } = {}) {
+async function open(page, { response = company(), saved = null, broken = false, consensus = null } = {}) {
   const calls = [];
   await page.clock.setFixedTime(new Date('2026-12-01T12:00:00Z'));
   await page.addInitScript(({ saved, broken, key, state }) => {
@@ -22,6 +22,7 @@ async function open(page, { response = company(), saved = null, broken = false }
     if (u.pathname.startsWith('/api/')) {
       calls.push(u.pathname + u.search);
       if (u.pathname !== '/api/financials') return route.fulfill({ status: 503, json: {} });
+      if (u.searchParams.get('view') === 'consensus') return route.fulfill({ json: consensus });
       return response ? route.fulfill({ json: response }) : route.fulfill({ status: 502, json: { error: 'x' } });
     }
     return route.continue();
@@ -165,4 +166,57 @@ test('a company without a full year of filings: the owner types the base year an
   await base.getByLabel(/PERの根拠/).fill('根拠');
   await expect(card(page, 'base').locator('strong')).toHaveText('$144.00');
   await expect(page.locator('body')).not.toContainText(/null年度|undefined|NaN/);
+});
+
+test('consensus: fetched on request, compared with the scenarios, never saved', async ({ page }) => {
+  const part = avg => ({ avg, low: avg * 0.9, high: avg * 1.1, count: 10 });
+  const consensus = { provider: 'Provider <i>', retrievedAt: '2026-12-01T00:00:00Z', basis: { basis: null, compared: 4, same: 3 },
+    years: [{ date: '2026-12-31', revenue: part(2e9), eps: part(5) }, { date: '2027-12-31', revenue: part(4e9), eps: { ...part(5), ago30: 4 } }] };
+  const calls = await open(page, { consensus });
+  await assume(page);
+  expect(calls.some(c => c.includes('consensus'))).toBe(false);
+  const box = page.locator('#pmv-consensus');
+  await expect(box).toContainText('市場予想は未取得です');
+  const price = await card(page, 'base').locator('strong').textContent();
+  await page.getByRole('button', { name: '市場予想を取得' }).click();
+  const table = page.getByRole('region', { name: '市場予想との比較' });
+  await expect(table).toContainText('2027年度 売上成長率');
+  await expect(table).toContainText('Provider <i>');
+  await expect(table).toContainText('30日前から +25.0%');
+  await expect(box).toContainText('一致したのは3回（判定できません）');
+  await expect(table).not.toContainText('現在株価のPER');
+  await expect(box).not.toContainText('強気すぎないか');
+  await page.locator('#pmv-basis').selectOption('GAAP');
+  await expect(table).toContainText('現在株価のPER 20.0倍');
+
+  await box.getByText('予想を手入力・JSONで追加').click();
+  await page.getByLabel('対象の会計年度').fill('2028');
+  await page.getByLabel('売上（百万ドル）', { exact: true }).fill('5000');
+  await page.getByRole('button', { name: '追加', exact: true }).click();
+  await expect(page.locator('#pmv-est-status')).toContainText('出典がありません');
+  await expect(page.getByLabel('売上（百万ドル）', { exact: true })).toHaveValue('5000');
+  await box.getByLabel('出典', { exact: true }).fill('IR資料');
+  await box.getByLabel('取得日').fill('2026-11-30');
+  await page.getByRole('button', { name: '追加', exact: true }).click();
+  await expect(table).toContainText('2028年度 売上');
+  await box.getByLabel('JSON', { exact: true }).fill('{');
+  await page.getByRole('button', { name: 'JSONを取り込む' }).click();
+  await expect(page.locator('#pmv-est-status')).toContainText('JSONの形式');
+  await box.getByLabel('JSON', { exact: true }).fill('[{"fiscalYear":2027,"revenueM":100,"source":"A","retrievedAt":"2026-11-30"}]');
+  await page.getByRole('button', { name: 'JSONを取り込む' }).click();
+  await expect(box).toContainText('Bearの売上が市場予想の平均を上回っています（2027年度）');
+
+  await expect(card(page, 'base').locator('strong')).toHaveText(price);          // reference only
+  await page.getByLabel('分析の根拠・メモ').fill('x');
+  await page.getByRole('button', { name: '保存して履歴に残す' }).click();
+  await expect(page.locator('#pmv-save-status')).toHaveText('保存しました。');
+  expect(JSON.stringify(await page.evaluate(() => window.saves))).not.toMatch(/Provider|IR資料|consensus|4000000000|5000000000/);
+  expect(await fits(page)).toBe(true);
+});
+
+test('consensus failure is shown and leaves the analysis usable', async ({ page }) => {
+  await open(page, { consensus: { error: '市場予想の取得回数の上限に達しました' } });
+  await page.getByRole('button', { name: '市場予想を取得' }).click();
+  await expect(page.locator('#pmv-compare')).toContainText('取得失敗：市場予想の取得回数の上限');
+  await expect(page.getByRole('button', { name: '市場予想を取得' })).toBeEnabled();
 });

@@ -47,10 +47,12 @@
     if (out.error) return status('取得失敗：' + out.error, true);
     if (!out.data.latest) return status('取得失敗：SECに四半期の売上データがありません。', true);
     s = { ticker, data: out.data, settings: saved.payload ?? M.defaults(out.data), revision: saved.revision,
-      history: saved.history, saveError: saved.error, ownPrice: null, target: null, range: {}, restored: null, dirty: false };
+      history: saved.history, saveError: saved.error, ownPrice: null, target: null, range: {}, restored: null, dirty: false,
+      market: null, marketBasis: null, marketError: '', typed: [] };             // consensus: this screen only, never saved
     status('');
     $('pmv-body').hidden = false;
     renderInputs();
+    renderConsensus();
     renderResults();
     renderSave();
     return undefined;
@@ -74,6 +76,7 @@
   function renderResults() {
     const c = M.compute(s.data, s.settings, price());
     renderSummary(c);
+    renderComparison(c);
     if (!c.base.revenue) { $('pmv-detail').innerHTML = ''; return; }       // nothing to calculate from yet
     const opened = Object.fromEntries([...$('pmv-detail').querySelectorAll('details')].map(d => [d.firstElementChild.textContent, d.open]));
     $('pmv-detail').innerHTML = reverse(c) + matrix(c) + stress(c) + perList(c) + models(c) + taxes(c);
@@ -164,7 +167,7 @@
       line('nowNextFy', c.nowNextFy.value, c.nowNextFy.reason ?? `現在株価÷${c.base.fiscalYear + 1}年度のBaseのEPS ${tag('own')}`),
       line('evalNextFy', b?.evalNextFy, `${y}年度末のBaseの株価÷${y + 1}年度のEPS ${tag('own')}`),
       line('evalTtm', b?.evalTtm, `${y}年度末のBaseの株価÷${y}年度のEPS ${tag('own')}`),
-      line('ntm', null, `${tag('consensus')} 未取得`)]));
+      line('ntm', null, `${tag('consensus')} 未取得（4つ先までの四半期予想がそろわないため）`)]));
   }
 
   function models(c) {
@@ -185,6 +188,81 @@
     return card('実効税率とEPS（Base）', table('税率の感応度', ['実効税率', ...entered.map(y => y.fiscalYear + '年度EPS')], [
       row(['入力した税率', ...entered.map(y => (fin(y.eps) ? usd(y.eps) : esc(y.reason)))]),
       ...c.tax.map(t => row([plain(t.rate), ...t.years.map(y => usd(y.eps))]))]));
+  }
+
+  // ── Analyst consensus ───────────────────────────────────────────────────
+
+  /** Buttons and entry fields. The result below them is redrawn separately, so that typing is not lost. */
+  function renderConsensus() {
+    const field = (id, label, attrs) => `<label>${label}<input id="pmv-est-${id}" ${attrs}></label>`;
+    $('pmv-consensus').innerHTML = card('市場予想との比較', `
+      <p class="pm-muted pm-small">${tag('consensus')} アナリスト予想の平均と、自分のシナリオの差を見ます。予想は当たるとは限らず、正解ではありません。理論株価の計算には使わず、保存もしません。</p>
+      <p><button type="button" class="btn btn-ghost" id="pmv-fetch">市場予想を取得</button></p>
+      <div id="pmv-compare"></div>
+      <details class="pmv-section"><summary>予想を手入力・JSONで追加</summary><div>
+        <p class="pm-muted pm-small">出典と取得日のある数字だけを入れてください。AIが作った数字は市場予想ではありません。</p>
+        <div class="pm-form">
+          ${field('fiscalYear', '対象の会計年度', 'type="number" step="1"')}
+          ${field('revenueM', '売上（百万ドル）', 'type="number" min="0" step="any"')}
+          ${field('eps', 'EPS（ドル）', 'type="number" step="any"')}
+          <label>EPSの基準<select id="pmv-est-epsBasis"><option value="">選んでください</option><option>GAAP</option><option>Non-GAAP</option></select></label>
+          ${field('source', '出典', 'maxlength="200"')}
+          ${field('retrievedAt', '取得日', 'type="date"')}
+          <div><button type="button" class="btn btn-ghost" id="pmv-est-add">追加</button></div>
+        </div>
+        <label class="pmv-json">JSON<textarea id="pmv-est-json" rows="4" maxlength="20000" placeholder='[{"fiscalYear":2028,"revenueM":1000,"eps":1.5,"epsBasis":"GAAP","source":"出典名","retrievedAt":"2026-12-01"}]'></textarea></label>
+        <button type="button" class="btn btn-ghost" id="pmv-est-import">JSONを取り込む</button>
+        <p class="pm-callout pm-small" id="pmv-est-status" role="status" hidden></p>
+      </div></details>`, true);
+  }
+
+  async function fetchConsensus() {
+    const mine = s, button = $('pmv-fetch');
+    button.disabled = true;
+    button.textContent = '取得しています…';
+    const out = await root.PMApi.call(`/api/financials?ticker=${encodeURIComponent(mine.ticker)}&view=consensus`, { kind: '市場予想' });
+    if (s !== mine) return;
+    s.marketError = out.error ?? out.data.error ?? (Array.isArray(out.data.years) ? '' : '市場予想を取得できませんでした');
+    if (!s.marketError) s.market = out.data;
+    $('pmv-fetch').disabled = false;
+    $('pmv-fetch').textContent = '市場予想を取得';
+    renderResults();
+  }
+
+  function addEstimates(fromJson) {
+    const say = text => { $('pmv-est-status').textContent = text; $('pmv-est-status').hidden = false; };
+    const value = id => $('pmv-est-' + id).value.trim(), figure = id => (value(id) === '' ? null : Number(value(id)));
+    let list;
+    try {
+      list = fromJson ? JSON.parse(value('json')) : [{ fiscalYear: figure('fiscalYear'), revenueM: figure('revenueM'), eps: figure('eps'),
+        epsBasis: value('epsBasis') || null, source: value('source'), retrievedAt: value('retrievedAt') }];
+      list = M.parseEstimates(list, new Date().toISOString().slice(0, 10));
+    } catch (e) { return say('追加していません。' + (e instanceof SyntaxError ? 'JSONの形式が正しくありません。' : e.message)); }
+    const same = (a, b) => a.fiscalYear === b.fiscalYear && a.source === b.source;
+    s.typed = [...s.typed.filter(a => !list.some(b => same(a, b))), ...list];
+    renderResults();
+    return say(`${list.length}件を追加しました。`);
+  }
+
+  function renderComparison(c) {
+    const market = s.market && M.providerEstimates(s.data, s.market, s.marketBasis), list = M.compareEstimates(c, [...(market ?? []), ...s.typed]);
+    const keys = Object.keys(c.scenarios), range = (x, f) => (fin(x.low) && fin(x.high) ? `<br><small>${f(x.low)}〜${f(x.high)}${x.count ? `・${x.count}人` : ''}</small>` : '');
+    const vs = (v, g, f) => (fin(v) ? `${f(v)}<br><small>${fin(g) ? '市場予想比 ' + pct(g) : '比較なし'}</small>` : '—');
+    const moved = x => [['30日前', x.ago30], ['90日前', x.ago90]].filter(([, v]) => v > 0 && x.avg > 0).map(([t, v]) => `${t}から ${pct(x.avg / v - 1)}`).join('<br>') || '—';
+    const rows = list.flatMap(e => [
+      row([`${e.fiscalYear}年度 売上`, big(e.revenue.avg) + range(e.revenue, big), ...keys.map(k => vs(e.scenarios[k].revenue, e.scenarios[k].revenueGap, big)), '—', `${esc(e.source)}<br><small>${esc(e.retrievedAt)}</small>`]),
+      ...(fin(e.growth) ? [row([`${e.fiscalYear}年度 売上成長率`, pct(e.growth), ...keys.map(k => pct(e.scenarios[k].growth)), '—', ''])] : []),
+      row([`${e.fiscalYear}年度 EPS<br><small>${esc(e.epsBasis ?? '基準不明')}</small>`, usd(e.eps.avg) + range(e.eps, usd), ...keys.map(k => vs(e.scenarios[k].eps, e.scenarios[k].epsGap, usd)), moved(e.eps),
+        fin(e.per) ? `現在株価のPER ${times(e.per)}` : ''])]);
+    const soft = list.filter(e => e.fiscalYear > c.base.fiscalYear && e.scenarios.bear.revenueGap > 0).map(e => e.fiscalYear + '年度');
+    const b = s.market?.basis;
+    const note = !b ? '' : `<p class="pm-small">EPSの基準：過去${b.compared}回の決算のうち、SECのGAAP EPSと一致したのは${b.same}回（${b.basis ? b.basis + 'と推定' : '判定できません'}）。GAAPの場合だけ、自分のEPSとの差とPERを計算します。
+      <label>EPSの基準 <select id="pmv-basis">${[['', '自動判定のまま'], ['GAAP', 'GAAPとして扱う'], ['Non-GAAP', 'Non-GAAPとして扱う']].map(([v, t]) =>
+    `<option value="${v}"${(s.marketBasis ?? '') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label></p>`;
+    $('pmv-compare').innerHTML = `${s.marketError ? `<p class="pm-callout" data-warn="true">取得失敗：${esc(s.marketError)}</p>` : ''}${note}
+      ${soft.length ? `<p class="pm-callout pm-small" data-warn="true">Bearの売上が市場予想の平均を上回っています（${[...new Set(soft)].join('、')}）。下落シナリオとして強気すぎないか確認してください。</p>` : ''}
+      ${rows.length ? table('市場予想との比較', ['年度・項目', '市場予想（平均）', ...keys.map(k => NAMES[k]), 'EPS予想の変化', '出典・PER'], rows)
+    : `<p class="pm-muted pm-small">${s.market ? 'この会社の会計年度に合う予想がありません。' : '市場予想は未取得です。'}</p>`}`;
   }
 
   // ── Inputs ──────────────────────────────────────────────────────────────
@@ -339,6 +417,8 @@
     const b = event.target.closest('button');
     if (!b) return;
     if (b.id === 'pmv-store') { store(); return; }
+    if (b.id === 'pmv-fetch') { fetchConsensus(); return; }
+    if (b.id === 'pmv-est-add' || b.id === 'pmv-est-import') { addEstimates(b.id === 'pmv-est-import'); return; }
     if (b.dataset.guidance) s.settings.base.guidance = { afterQuarter: s.data.latest.end, revenue: Number(b.dataset.guidance) * 1e6 };
     else if (b.dataset.restore) {
       if (s.dirty && !root.confirm('未保存の変更を破棄して、この履歴の前提を読み込みますか？')) return;
@@ -360,6 +440,12 @@
     });
     for (const type of ['input', 'change']) $('pmv-inputs').addEventListener(type, change);
     $('pmv-body').addEventListener('click', click);
+    $('pmv-consensus').addEventListener('change', e => {
+      if (e.target.id !== 'pmv-basis') return;
+      s.marketBasis = e.target.value || null;
+      renderResults();
+      $('pmv-basis').focus();
+    });
     root.addEventListener('beforeunload', e => { if (s?.dirty) e.preventDefault(); });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

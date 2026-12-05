@@ -11,6 +11,7 @@ import { handler as analyzeLegacy } from './legacy/analyze.js';
 import { DYNAMIC_POOL } from './legacy/screener.js';
 import { ticker, tickers } from './input.js';
 import { companyFinancials } from './sec/company.js';
+import { annualConsensus } from './sec/consensus.js';
 import { screenTickers } from './sec/screen.js';
 import { priceHistory, RANGES } from './sec/chart.js';
 import { marketParams, fearGreed } from './sec/market.js';
@@ -135,9 +136,10 @@ export const screenerApi = secure('screener', {
 export const financialsApi = secure('financials', {
   prepare(req) {
     const t = makeTicker(req, 'GET');
-    return { ticker: t, valuation: req.query.view === 'valuation' };
+    return { ticker: t, valuation: req.query.view === 'valuation', consensus: req.query.view === 'consensus' };
   },
   async run(event) {
+    if (event.consensus) return { statusCode: 200, body: await annualConsensus(event.ticker) };
     try {
       return { statusCode: 200, body: await companyFinancials(event.ticker, { valuation: event.valuation }) };
     } catch (err) {
