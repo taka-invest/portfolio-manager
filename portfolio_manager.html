@@ -542,6 +542,10 @@
       <button type="button" class="btn" id="pmv-across">保存した前提で比較する</button>
       <p id="pmv-across-status" class="pm-callout pm-small" role="status" hidden></p>
       <div id="pmv-across-out"></div></div></details>
+    <nav class="pmv-steps" id="pmv-guide" aria-label="分析の手順">
+      <ol id="pmv-steps"></ol>
+      <p id="pmv-step-hint" class="pm-small" aria-live="polite"></p>
+    </nav>
     <form class="pm-card pm-actions" id="pmv-form" autocomplete="off">
       <label for="pmv-ticker">銘柄コード</label>
       <input id="pmv-ticker" list="pmv-tickers" maxlength="10" required placeholder="PLTR">
@@ -1092,6 +1096,7 @@
 <script src="app/valuation-review.js"></script>
 <script src="app/valuation-portfolio.js"></script>
 <script src="app/valuation-dcf.js"></script>
+<script src="app/valuation-guide.js"></script>
 <script src="app/valuation-view.js"></script>
 <script src="app/legacy-frames.js"></script>
 <script src="app/firebase-config.js"></script>
