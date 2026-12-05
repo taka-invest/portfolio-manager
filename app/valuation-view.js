@@ -49,7 +49,7 @@
     s = { ticker, data: out.data, settings: saved.payload ?? M.defaults(out.data), revision: saved.revision,
       history: saved.history, saveError: saved.error, ownPrice: null, target: null, range: {}, restored: null, dirty: false,
       market: null, marketBasis: null, marketProof: '', marketError: '', typed: [], against: null,               // consensus: this screen only, never saved
-      dcf: { discount: 0.1, terminal: 0.03, years: 10, margin: null, growth: null, growthOwn: false, sbc: 'deduct', shares: 'diluted', cashOwn: null, debtOwn: null, sharesOwn: null } };                           // DCF: this screen only, never saved
+      dcf: { discount: 0.1, terminal: 0.03, years: 10, margin: null, growth: null, growthOwn: false, plan: null, sbc: 'deduct', shares: 'diluted', cashOwn: null, debtOwn: null, sharesOwn: null } };                           // DCF: this screen only, never saved
     status('');
     $('pmv-body').hidden = false;
     renderInputs();
@@ -502,11 +502,16 @@
       <div id="pmv-dcf-out"></div>`);
   }
 
-  /** While the DCF growth field is empty, it follows the Base plan's (rounded to 0.1%), shown as the placeholder. */
+  /**
+   * While the DCF growth field is empty, it follows the Base plan: the plan's rate for the plan's years, then
+   * fading to the perpetual growth by the last year (rounded to 0.1%), shown as the placeholder.
+   */
   function followBase(c) {
-    const g = c.scenarios.base?.plannedGrowth, base = fin(g) ? Number((g * 100).toFixed(1)) / 100 : null;
+    const b = c.scenarios.base, g = F.fadeGrowth(b?.plannedGrowth, b?.reverse?.years, s.dcf.years, s.dcf.terminal);
+    const base = fin(g) ? Number((g * 100).toFixed(1)) / 100 : null;
+    s.dcf.plan = base === null ? null : { growth: b.plannedGrowth, years: Math.min(b.reverse.years, s.dcf.years) };
     const input = document.querySelector('#pmv-dcf [data-dcf=growth]');
-    if (input) input.placeholder = base === null ? 'Baseの計画なし' : `Base ${(base * 100).toFixed(1)}`;
+    if (input) input.placeholder = base === null ? 'Baseの計画なし' : `Base換算 ${(base * 100).toFixed(1)}`;
     if (!s.dcf.growthOwn) s.dcf.growth = base;
   }
 
@@ -562,7 +567,9 @@
         ${v.explicitPv < 0 ? `予測期間${p.years}年のFCFの現在価値はマイナスで、価値はすべて${p.years}年目より先（永久成長）の分です。`
     : `企業価値のうち <b>${plain(v.terminalShare)}</b> が${p.years}年目より先（永久成長）の分です。`}
         ${p.years}年後の売上は今の約${v.revenueMultiple.toFixed(1)}倍です。`}
-      <br><span class="pm-muted pm-small">適用した売上成長率：${fin(p.growth) ? `年${plain(p.growth)}` : '—'}（${d.growthOwn ? '手入力' : 'Baseの計画に連動'}）</span></p>${warn}
+      <br><span class="pm-muted pm-small">適用した売上成長率：${fin(p.growth) ? `年${plain(p.growth)}` : '—'}（${d.growthOwn ? '手入力' : d.plan && d.plan.years < p.years
+    ? `一定成長率に換算、Baseの計画からの機械的な換算値。Baseの年${plain(d.plan.growth)}を${d.plan.years}年続け、その後${p.years}年目に永久成長率${plain(p.terminal)}まで直線で近づけた場合と、${p.years}年目の売上が等しくなる率です。途中の年の売上・FCFはその経路と異なります`
+    : `Baseの計画の率をそのまま${p.years}年`}）</span></p>${warn}
       ${v.reason ? '' : table('1株あたり価値（割引率×永久成長率）', ['割引率', ...[-0.01, 0, 0.01].map(x => `永久成長率 ${plain(p.terminal + x)}`)],
     F.valueTable(p).map(r => row([plain(r.discount), ...r.cells.map(x => (x.reason ? '—' : usd(x.price)))])))}`;
     $('pmv-dcf-out').innerHTML = facts + reverse + dcf + `<ul class="pm-muted pm-small">

@@ -85,6 +85,22 @@
     return { reason: null, growth: g };
   }
 
+  /**
+   * One average rate for the forecast: the plan's rate for the years it covers, then a straight line down
+   * (or up) to the perpetual growth in the last year. A two-year plan is not carried on for ten years.
+   * Returns the one constant rate that reaches the same revenue in the last year (the same rate if the plan
+   * covers every year), or null. Revenue and FCF in the years between differ from the path, and so does the value.
+   */
+  function fadeGrowth(planned, planYears, years, terminal) {
+    const whole = n => Number.isInteger(n) && n >= 1;
+    if (!finite(planned) || planned <= -1 || !whole(planYears) || !whole(years) || !finite(terminal) || terminal <= -1) return null;
+    const held = Math.min(planYears, years), rest = years - held;
+    let level = (1 + planned) ** held;
+    for (let k = 1; k <= rest; k++) level *= 1 + planned + (terminal - planned) * k / rest;
+    const g = level ** (1 / years) - 1;
+    return finite(level) && level > 0 && finite(g) ? g : null;
+  }
+
   /** Implied growth for each number of years and discount rate. */
   function impliedTable(p, price, years = [5, 10, 15], discounts = [p.discount - 0.02, p.discount, p.discount + 0.02]) {
     return years.map(n => ({ years: n, cells: discounts.map(r => ({ discount: r, ...implied({ ...p, years: n, discount: r }, price) })) }));
@@ -95,7 +111,7 @@
     return discounts.map(r => ({ discount: r, cells: terminals.map(g => ({ terminal: g, ...value({ ...p, discount: r, terminal: g }) })) }));
   }
 
-  const api = { start, problem, value, implied, impliedTable, valueTable, LOW, HIGH };
+  const api = { start, problem, value, implied, impliedTable, valueTable, fadeGrowth, LOW, HIGH };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.PMValuationDcf = api;
 })(globalThis);
