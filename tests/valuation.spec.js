@@ -343,8 +343,15 @@ test('DCF and reverse DCF: from the filings, recalculated without a request, nev
   const growthOf = async name => Number((await both.locator('tr', { hasText: name }).locator('td').first().textContent()).match(/([+-][\d.]+)%/)[1]);
   expect(await growthOf('株式報酬を引いたFCF')).toBeGreaterThan(await growthOf('株式報酬を引く前のFCF'));   // less cash needs more growth
   await expect(dcf.getByRole('region', { name: '整合する売上成長率（予測年数×割引率）' }).locator('tbody tr')).toHaveCount(3);
-  await expect(dcf).toContainText('売上成長率が未入力');
-  await dcf.getByLabel('DCFの売上成長率（年平均）%').fill('15');
+  await expect(dcf).toContainText('売上成長率が未入力');                                    // no Base plan yet
+  // Choosing the plan after opening the screen: the empty field follows the Base plan.
+  await assume(page);
+  const growthField = dcf.getByLabel(/DCFの売上成長率/);
+  await expect(growthField).toHaveValue('');
+  await expect(growthField).toHaveAttribute('placeholder', /^Base [\d.]+$/);
+  await expect(dcf).toContainText(/\$[\d,.]+（現在株価との差/);
+  await expect(dcf).not.toContainText('売上成長率が未入力');
+  await growthField.fill('15');
   await expect(dcf).toContainText(/が10年目より先（永久成長）の分です/);
   await expect(dcf).toContainText(/10年後の売上は今の約4\.0倍です/);
   await expect(dcf.getByRole('region', { name: '1株あたり価値（割引率×永久成長率）' })).toContainText('$');

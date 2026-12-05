@@ -49,7 +49,7 @@
     s = { ticker, data: out.data, settings: saved.payload ?? M.defaults(out.data), revision: saved.revision,
       history: saved.history, saveError: saved.error, ownPrice: null, target: null, range: {}, restored: null, dirty: false,
       market: null, marketBasis: null, marketProof: '', marketError: '', typed: [], against: null,               // consensus: this screen only, never saved
-      dcf: { discount: 0.1, terminal: 0.03, years: 10, margin: null, growth: null, sbc: 'deduct', shares: 'diluted', cashOwn: null, debtOwn: null, sharesOwn: null } };                           // DCF: this screen only, never saved
+      dcf: { discount: 0.1, terminal: 0.03, years: 10, margin: null, growth: null, growthOwn: false, sbc: 'deduct', shares: 'diluted', cashOwn: null, debtOwn: null, sharesOwn: null } };                           // DCF: this screen only, never saved
     status('');
     $('pmv-body').hidden = false;
     renderInputs();
@@ -484,9 +484,8 @@
     const round = v => (fin(v) ? Number((v * 100).toFixed(1)) : null);
     // Starting points the owner can change: today's FCF margin and the Base plan's growth.
     s.dcf.margin ??= f.fcfMargin > 0 ? round(f.fcfMargin) / 100 : null;
-    s.dcf.growth ??= fin(c.scenarios.base?.plannedGrowth) ? round(c.scenarios.base.plannedGrowth) / 100 : null;
     const field = (key, label, scale, step) => `<label>${label}<input type="number" inputmode="decimal" step="${step}" data-dcf="${key}" data-scale="${scale}"
-      value="${fin(s.dcf[key]) ? Number((s.dcf[key] / scale).toPrecision(10)) : ''}"></label>`;
+      value="${fin(s.dcf[key]) && (key !== 'growth' || s.dcf.growthOwn) ? Number((s.dcf[key] / scale).toPrecision(10)) : ''}"></label>`;
     const choice = (key, label, options) => `<label>${label}<select data-dcf="${key}">${options.map(([v, text]) =>
       `<option value="${v}"${s.dcf[key] === v ? ' selected' : ''}>${text}</option>`).join('')}</select></label>`;
     $('pmv-dcf').innerHTML = card('簡易DCF・Reverse DCF（研究・参考値）', `
@@ -494,13 +493,21 @@
         Reverse DCFは、ここで決めた割引率・利益率・年数のもとで、今の株価と整合する売上成長率を逆算します。市場が実際に期待している成長率そのものではありません。</p>
       <div class="pmv-fields">
         ${field('discount', '割引率 %', 0.01, 0.1)}${field('terminal', '永久成長率 %', 0.01, 0.1)}${field('years', '予測年数', 1, 1)}
-        ${field('margin', '最終年のFCFマージン（株式報酬を引く前）%', 0.01, 0.1)}${field('growth', 'DCFの売上成長率（年平均）%', 0.01, 0.1)}
+        ${field('margin', '最終年のFCFマージン（株式報酬を引く前）%', 0.01, 0.1)}${field('growth', 'DCFの売上成長率（年平均）%（空欄はBaseの計画）', 0.01, 0.1)}
         ${choice('sbc', '株式報酬', [['deduct', 'FCFから差し引く'], ['keep', '差し引かない']])}
         ${choice('shares', '株数', [['diluted', '希薄化後の加重平均株数'], ['outstanding', '発行済株式数（決算書の表紙）']])}
         ${field('cashOwn', '現金と有価証券（百万ドル、空欄はSECの値）', 1e6, 1)}${field('debtOwn', '借入金（百万ドル、空欄はSECの値）', 1e6, 1)}
         ${field('sharesOwn', '株数（百万株、空欄は上で選んだ値）', 1e6, 0.1)}
       </div>
       <div id="pmv-dcf-out"></div>`);
+  }
+
+  /** While the DCF growth field is empty, it follows the Base plan's (rounded to 0.1%), shown as the placeholder. */
+  function followBase(c) {
+    const g = c.scenarios.base?.plannedGrowth, base = fin(g) ? Number((g * 100).toFixed(1)) / 100 : null;
+    const input = document.querySelector('#pmv-dcf [data-dcf=growth]');
+    if (input) input.placeholder = base === null ? 'Baseの計画なし' : `Base ${(base * 100).toFixed(1)}`;
+    if (!s.dcf.growthOwn) s.dcf.growth = base;
   }
 
   /** The inputs of one variant: stock-based pay taken out of both FCF margins, or not. */
@@ -513,6 +520,7 @@
 
   function renderDcfOut(c) {
     if (!$('pmv-dcf-out')) return;
+    followBase(c);
     const f = F.start(s.data, c.base.dilutedShares), now = price(), d = s.dcf;
     const deduct = d.sbc === 'deduct', p = dcfInputs(f, deduct);
     const at = x => (x ? `<span class="pm-muted">（${esc(x)}時点）</span>` : '');
@@ -571,6 +579,7 @@
     else {
       const raw = e.target.value.trim(), n = raw === '' ? null : Number(raw) * Number(e.target.dataset.scale);
       s.dcf[key] = key === 'years' ? (n === null ? null : Math.round(n)) : n === null || !Number.isFinite(n) ? null : Number(n.toPrecision(12));
+      if (key === 'growth') s.dcf.growthOwn = raw !== '';            // cleared: follows the Base plan again
     }
     renderDcfOut(M.compute(s.data, s.settings, price()));
   }
