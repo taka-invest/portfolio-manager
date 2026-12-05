@@ -16,13 +16,13 @@
 
   /**
    * Are per-share figures still on the basis the entry was saved with? The same past period is compared,
-   * then and now. false after a split or a large restatement, null when it cannot be checked.
+   * then and now; a split moves both figures, so one is enough. false after a split or a restatement, null when it cannot be checked.
    */
   function sameShares(fin, c, snap) {
     const q = fin.quarters.find(x => x.end === snap.source.periodEnd);
     const checks = [ratio(times(q?.epsDilutedTtm, c.splitFactor), snap.base.ttm?.eps),
       snap.base.sharesSource === 'actual' ? ratio(times(q?.dilutedShares, 1 / c.splitFactor), snap.base.dilutedShares) : null].filter(finite);
-    return checks.length ? checks.every(r => Math.abs(r - 1) < 0.2) : null;
+    return checks.length ? checks.every(r => Math.abs(r - 1) < 0.05) : null;
   }
 
   /** Reported figures at the time of the entry and now. */

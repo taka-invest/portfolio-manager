@@ -65,6 +65,9 @@ test('after a split the old price is not compared; missing figures are not read 
   const r = R.review(fin, M.compute(fin, set, 100), snap);
   assert.deepEqual([r.sameShares, r.scenarios.base.before, r.scenarios.base.parts], [false, null, null]);
   assert.equal(r.results.find(x => x.name.startsWith('EPS')).before, null);
+  const dividend = company();                                         // 10% stock dividend
+  dividend.quarters = dividend.quarters.map(q => ({ ...q, dilutedShares: q.dilutedShares * 1.1, epsDilutedTtm: q.epsDilutedTtm / 1.1 }));
+  assert.equal(R.review(dividend, M.compute(dividend, set, 100), saved(old, set)).sameShares, false);
   const blank = company();
   blank.quarters = blank.quarters.map(q => ({ ...q, epsDilutedTtm: null }));
   assert.equal(R.review(blank, M.compute(blank, set, 100), snap).sameShares, true);   // falls back to the share count
