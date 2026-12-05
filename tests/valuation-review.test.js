@@ -69,7 +69,8 @@ test('after a split the old price is not compared; missing figures are not read 
   blank.quarters = blank.quarters.map(q => ({ ...q, epsDilutedTtm: null }));
   assert.equal(R.review(blank, M.compute(blank, set, 100), snap).sameShares, true);   // falls back to the share count
   snap.base.sharesSource = 'own';
-  assert.equal(R.review(blank, M.compute(blank, set, 100), snap).sameShares, null);
+  const unknown = R.review(blank, M.compute(blank, set, 100), snap);
+  assert.deepEqual([unknown.sameShares, unknown.scenarios.base.parts], [null, null]);    // cannot be checked: not compared
 });
 
 test('annual forecasts are checked once the year is reported; the entry before the results is the default', () => {
@@ -80,6 +81,11 @@ test('annual forecasts are checked once the year is reported; the entry before t
   const rows = R.years(done, c, [snap]);
   assert.deepEqual(rows.map(y => [y.fiscalYear, y.eps]), [[2027, null]]);
   near(rows[0].error, -0.2);
+  const eps = basis => {
+    const last = { ...fin.quarters.at(-1), end: '2027-12-31', epsDilutedTtm: 7, epsDilutedTtmBasis: basis };
+    return R.years({ ...done, quarters: [...fin.quarters, last] }, c, [snap])[0].eps;
+  };
+  assert.deepEqual([eps('fiscal-year'), eps('sum-of-quarters')], [7, null]);
   const h = ['2026-09-30', '2026-06-30', '2026-03-31'].map(periodEnd => ({ source: { periodEnd } }));
   assert.deepEqual([R.pick(h, '2026-09-30'), R.pick(h, '2026-12-31'), R.pick(h.slice(0, 1), '2026-09-30')], [1, 0, 0]);
 });

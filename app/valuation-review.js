@@ -22,7 +22,7 @@
     const q = fin.quarters.find(x => x.end === snap.source.periodEnd);
     const checks = [ratio(times(q?.epsDilutedTtm, c.splitFactor), snap.base.ttm?.eps),
       snap.base.sharesSource === 'actual' ? ratio(times(q?.dilutedShares, 1 / c.splitFactor), snap.base.dilutedShares) : null].filter(finite);
-    return checks.length ? Math.abs(checks[0] - 1) < 0.2 : null;
+    return checks.length ? checks.every(r => Math.abs(r - 1) < 0.2) : null;
   }
 
   /** Reported figures at the time of the entry and now. */
@@ -33,11 +33,11 @@
     };
     const then = snap.base.ttm ?? {}, shares = end => fin.quarters.find(q => q.end === end)?.dilutedShares ?? null;
     return [
-      { name: '四半期売上の前年比', unit: 'rate', before: yoy(snap.source.periodEnd), now: yoy(c.latest.end) },
+      { name: '四半期売上の前年比 ※', unit: 'rate', before: yoy(snap.source.periodEnd), now: yoy(c.latest.end) },
       { name: '営業利益率（直近12か月）', unit: 'rate', before: then.operatingMargin ?? null, now: c.ttm.operatingMargin },
       { name: '純利益率（直近12か月）', unit: 'rate', before: then.netMargin ?? null, now: c.ttm.netMargin },
-      { name: 'EPS（直近12か月）', unit: 'usd', before: same === false ? null : then.eps ?? null, now: c.ttm.eps },
-      { name: '希薄化後株数', unit: 'shares', before: shares(snap.source.periodEnd), now: shares(c.latest.end) }
+      { name: 'EPS（直近12か月）', unit: 'usd', before: same !== true ? null : then.eps ?? null, now: c.ttm.eps },
+      { name: '希薄化後株数 ※', unit: 'shares', before: shares(snap.source.periodEnd), now: shares(c.latest.end) }
     ];
   }
 
@@ -55,7 +55,9 @@
     return history.flatMap(h => (fin.annual ?? []).filter(a => a.end > h.source.periodEnd).flatMap(a => {
       const fy = Number(a.end.slice(0, 4)), at = key => h.outputs[key]?.years.find(y => y.fiscalYear === fy);
       if (!finite(at('base')?.revenue)) return [];
-      const eps = sameShares(fin, c, h) === false ? null : fin.quarters.find(q => q.end === a.end)?.epsDilutedTtm;
+      // Only the full-year EPS of the 10-K; a sum of quarters or an estimate is not the reported figure.
+      const q = sameShares(fin, c, h) === true ? fin.quarters.find(x => x.end === a.end) : null;
+      const eps = q?.epsDilutedTtmBasis === 'fiscal-year' ? q.epsDilutedTtm : null;
       return [{ createdAt: h.createdAt, fiscalYear: fy, revenue: a.revenue, eps: times(eps, c.splitFactor),
         forecast: Object.fromEntries(['bear', 'base', 'bull'].map(k => [k, { revenue: at(k)?.revenue ?? null, eps: at(k)?.eps ?? null }])),
         error: change(a.revenue, at('base').revenue) }];
@@ -88,7 +90,7 @@
   function review(fin, c, snap) {
     const same = sameShares(fin, c, snap), scenarios = {};
     for (const key of Object.keys(c.scenarios)) {
-      scenarios[key] = same === false ? { before: null, after: c.scenarios[key].result.price, parts: null, reason: '株式分割などで1株の基準が変わった' } : explain(c, snap, key);
+      scenarios[key] = same !== true ? { before: null, after: c.scenarios[key].result.price, parts: null, reason: same === null ? '株式分割の有無を確認できない' : '株式分割などで1株の基準が変わった' } : explain(c, snap, key);
     }
     return { isNew: c.latest.end > snap.source.periodEnd, sameShares: same, results: results(fin, c, snap, same), quarters: quarters(fin, snap), scenarios };
   }

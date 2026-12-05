@@ -128,8 +128,8 @@
     return card(title, `<label class="pm-small">比べる分析 <select id="pmv-against">${s.history.map((x, n) =>
     `<option value="${n}"${n === i ? ' selected' : ''}>${time(x.createdAt)}（決算 ${esc(x.source.periodEnd)}）</option>`).join('')}</select></label>
       ${r.isNew ? '' : '<p class="pm-muted pm-small">この分析のあとに新しい決算は出ていません。差は、前提の変更によるものです。</p>'}
-      ${r.sameShares === null ? '<p class="pm-callout pm-small" data-warn="true">株式分割の影響を確認できないため、1株あたりの比較は参考にとどめてください。</p>' : ''}
-      ${r.isNew ? '<h4>決算の変化</h4>' + table('決算の変化', ['項目', '前回', '最新', '変化'], r.results.map(x => row([x.name, show[x.unit](x.before), show[x.unit](x.now), moved(x)]))) : ''}
+      ${r.isNew ? '<h4>決算の変化</h4>' + table('決算の変化', ['項目', '前回', '最新', '変化'], r.results.map(x => row([x.name, show[x.unit](x.before), show[x.unit](x.now), moved(x)])))
+    + '<p class="pm-muted pm-small">※ 前回の値も、最新のSECデータから計算しています。ほかは保存した当時の値です。</p>' : ''}
       ${r.quarters.length ? '<h4>前回の売上見込みと実績</h4>' + table('前回の売上見込みと実績', ['四半期', '前回の見込み', '実績', '差'],
     r.quarters.map(q => row([esc(q.end), `${big(q.forecast)} ${tag(q.source)}`, `${big(q.actual)} ${tag('actual')}`, pct(q.error)]))) : ''}
       <h4>理論株価が変わった理由</h4>
@@ -352,7 +352,7 @@
         ${[['perMin', 'PERの下限'], ['perMax', 'PERの上限'], ['epsMin', 'EPSの下限'], ['epsMax', 'EPSの上限']].map(([k, t]) =>
     `<label>感応度表：${t}<input type="number" min="0" step="any" data-range="${k}" value="${s.range[k] ?? ''}"></label>`).join('')}
       </div>
-      ${growths.length ? `<p class="pm-muted pm-small">${tag('model')} 出発点は過去の成長率を延ばした値で、予測や推奨ではありません。BearとBullは、過去205年度に翌年の売上が外れた幅（下位10%・上位10%）で、成長率が高いほど下に広くなります。2年目以降は成長率を0.7倍ずつ減らします。25社の過去の集計で、確率を示す幅ではありません。</p>` : ''}
+      ${growths.length ? `<p class="pm-muted pm-small">${tag('model')} 出発点は過去の成長率を延ばした値で、予測や推奨ではありません。BearとBullは、過去205年度に翌年の売上が外れた幅（下位10%・上位10%）で、成長率が高いほど下に広くなります。2年目以降は成長率を0.7倍ずつ減らします。25社の通期決算の時点で検証した参考値で、年度の途中の精度は未検証です。確率を示す幅ではありません。</p>` : ''}
       <p class="pm-muted pm-small">選んだモードの入力だけを計算に使います。もう一方の入力は残りますが、結果には影響しません。EPSはGAAPの希薄化後。</p>
       <p class="pm-muted pm-small">${tag('actual')} 直近12か月：営業利益率 ${plain(f.ttm.operatingMargin)}、純利益率 ${plain(f.ttm.netMargin)}${fin(burden) ? `、税と営業外の差し引き負担 ${plain(burden)}` : ''}</p>
       <div id="pmv-scenarios"></div>
