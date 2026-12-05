@@ -103,6 +103,14 @@ test('analyses that need a review are named with their share of the total', () =
   near(out.total.staleShare, 0.75);
 });
 
+test('an analysis past its date is shown but not added up', () => {
+  const x = item(plan(company()));
+  const out = P.compare([{ holding: hold('A', 10), item: x }], 1, Date.parse(`${x.fiscalYear + 1}-01-15`));
+  assert.equal(out.rows[0].status, 'expired');
+  assert.equal(out.total, null);
+  assert.deepEqual(out.left, ['A']);
+});
+
 test('no price: the row is not added up', () => {
   const r = P.compare([{ holding: hold('A', 10), item: item(plan(company()), { price: null }) }], 150, TODAY);
   assert.equal(r.rows[0].status, 'partial');

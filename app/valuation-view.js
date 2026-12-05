@@ -519,7 +519,7 @@
 
   function compared(out, fx, fresh) {
     const yen = v => (fin(v) ? '¥' + Math.round(v).toLocaleString('ja-JP') : '—');
-    const STATUS = { ok: '', partial: '一部のシナリオのみ', none: '未分析', error: '取得失敗' };
+    const STATUS = { ok: '', partial: '一部のシナリオのみ', none: '未分析', error: '取得失敗', expired: '前提の見直しが必要' };
     const scenario = (r, k) => {
       const x = r.scenarios?.[k];
       if (!x) return '—';
@@ -530,7 +530,7 @@
     const state = r => [STATUS[r.status], r.reason && r.status !== 'none' ? esc(r.reason) : '', r.stale ? '<b>再評価が必要</b>' : '']
       .filter(Boolean).join('<br>') || '—';
     const keys = ['bear', 'base', 'bull'], t = out.total;
-    const prices = table('銘柄ごとの理論株価', ['銘柄', '保有株数', '目標比率', '評価年度末', '現在株価', ...keys.map(k => NAMES[k]), '状態'],
+    const prices = table('銘柄ごとの理論株価', ['銘柄', '保有株数', '目標比率', '想定評価日', '現在株価', ...keys.map(k => NAMES[k]), '状態'],
       out.rows.map(r => row([name(r), r.shares.toLocaleString('ja-JP'), fin(r.targetPct) ? r.targetPct + '%' : '—',
         r.evalDate ? `${esc(r.evalDate)}<br><span class="pm-muted">${esc(r.fiscalYear)}年度</span>` : '—',
         usd(r.price), ...keys.map(k => scenario(r, k)), state(r)])));
@@ -538,19 +538,19 @@
     const held = out.rows.filter(r => r.status === 'ok' && r.shares > 0);
     const totalCell = x => `<b>${money(x)}</b>${fin(x.upside) ? `<br><span class="${cls(x.upside)}">${pct(x.upside)}</span>` : ''}`
       + (fin(x.perYear) ? `<br><span class="pm-muted">年率 ${pct(x.perYear)}</span>` : '');
-    const label = !t ? '' : t.sameDate ? `<b>合計</b><br><span class="pm-muted">${esc(t.date)}時点</span>` : '<b>参考合算</b><br><span class="pm-muted">評価時点が違う</span>';
+    const label = !t ? '' : t.sameDate ? `<b>合計</b><br><span class="pm-muted">${esc(t.date)}時点（想定）</span>` : '<b>参考合算</b><br><span class="pm-muted">評価時点が違う</span>';
     const values = t ? table('将来評価額', ['銘柄', '現在', ...keys.map(k => NAMES[k])], [
       ...held.map(r => row([esc(r.ticker), money(r), ...keys.map(k => money(r.scenarios[k]))])),
       row([label, `<b>${money(t)}</b>`, ...keys.map(k => totalCell(t.scenarios[k]))])]) : '';
     const rateAt = fx?.at ? time(new Date(fx.at).toISOString()) : fx?.date ?? '';
     const notes = !t ? ['集計できる保有銘柄がありません（保存した分析があり、Bear・Base・Bullの理論株価がそろった保有銘柄だけを集計します）。'] : [
-      'それぞれの保有銘柄が、同じ名前のシナリオになった場合の条件付きの合計です。確率や最大損失を示すものではありません。',
-      t.sameDate ? '' : `評価年度末が銘柄ごとに違うため（${t.dates.map(d => d ?? '不明').join('・')}）、時点の違う値を足した参考合算です。上昇余地と年率は出しません。`,
-      fin(t.coverage) ? `分析カバー率 ${plain(t.coverage)}：保有株式の評価額のうち、この合計に含まれる割合です。残りは含みません。`
+      'それぞれの保有銘柄が、同じ名前のシナリオになった場合の条件付きの合計です。確率や最大損失を示すものではありません。想定評価日は、保存した会計年度に直近の通期決算の月日を当てたもので、実際の決算日とずれることがあります。',
+      t.sameDate ? '' : `想定評価日が銘柄ごとに違うため（${t.dates.map(d => d ?? '不明').join('・')}）、時点の違う値を足した参考合算です。上昇余地と年率は出しません。`,
+      fin(t.coverage) ? `分析カバー率 ${plain(t.coverage)}：保有株式の評価額のうち、この合計に含まれる割合です。残りは含みません。カバー率はポートフォリオ側の株価、合計の「現在」は理論株価分析で取得した株価で計算しているため、数%ずれることがあります。`
         : '保有株式すべての株価がそろっていないため、分析カバー率を計算できません。',
       t.stale.length ? `再評価が必要な銘柄を含みます：${t.stale.join('、')}（合計の現在評価額の ${plain(t.staleShare)}）。前回の前提のままです。` : ''
     ];
-    notes.push(out.left.length ? `合計に含めていない保有銘柄：${out.left.join('、')}（保存した分析がない、取得に失敗した、または理論株価がそろっていない）。` : '',
+    notes.push(out.left.length ? `合計に含めていない保有銘柄：${out.left.join('、')}（保存した分析がない、取得に失敗した、理論株価がそろっていない、または想定評価日を過ぎた）。` : '',
       out.fx ? `為替は ${out.fx.toFixed(2)}円/ドル（${rateAt}${fresh ? '' : '、最新ではないレート'}）に固定した円換算です。将来の為替の変動は含みません。`
         : '為替を取得できていないため、ドル建てで表示しています。',
       '配当・税・手数料と現金は含みません。理論株価の差だけを理由に、配分や売買計画を変えることはしません。');

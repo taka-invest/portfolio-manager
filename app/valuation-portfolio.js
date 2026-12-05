@@ -43,7 +43,9 @@
    */
   function compare(list, fx, today = Date.now()) {
     const rate = finite(fx) && fx > 0 ? fx : null;
+    // An analysis whose date has passed is not a future value any more: shown, but not added up.
     const rows = list.map(({ holding, item }) => row(holding, item, rate))
+      .map(r => (r.status === 'ok' && r.evalDate && Date.parse(r.evalDate) <= today ? { ...r, status: 'expired', reason: '想定評価日を過ぎた' } : r))
       .sort((a, b) => (b.marketUsd ?? b.usd ?? -1) - (a.marketUsd ?? a.usd ?? -1) || a.ticker.localeCompare(b.ticker));
     const held = rows.filter(r => r.shares > 0), used = held.filter(r => r.status === 'ok');
     const sum = (get, from = used) => from.reduce((a, r) => a + get(r), 0);
