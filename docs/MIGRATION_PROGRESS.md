@@ -350,3 +350,8 @@ etlifyunctions` 2026-09-17版）→ `functions/src/legacy/`: analyze / screener
 1. （再認証後）Firebase側の現状確認 → Webアプリ構成値の反映 → `.firebaserc`。
 2. Hostingプレビューチャネル用のGitHub Actions（PR時、手動承認なしで本番に出ない構成）。
 3. Phase 2: `masya_app`最新版の`analyze.js`/`screener.js`/`eps-revisions.js`/`sec-8k-guidance.js`を取込 → Q4合成・年次重複除去・FCF・欠損の扱いを修正し、SEC公式値のフィクスチャテストを作成。
+
+## 本番反映 理論株価分析V0（2026-12-05、オーナー承認「承認・本番反映してV1へ」）
+
+- PR #62（main `27adbf7`）：財務データの修正。Hosting → Functions 5本の順に反映し、スモーク 50/50 合格
+- SOFIの数値と投資判断が変わる（「判定対象外」）。比較表は `docs/FINANCIAL_VERIFICATION.md` の「V0」
