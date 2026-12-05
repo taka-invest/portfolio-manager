@@ -18,6 +18,7 @@ test('before a ticker is analysed: step 1, at the ticker field', () => {
   assert.equal(g.next, 0);
   assert.equal(g.steps[0].target, '#pmv-ticker');
   assert.equal(status(g), 'next - - - -');
+  assert.deepEqual(g.steps.slice(1).map(x => x.target), [null, null, null, null]);
 });
 
 test('the steps follow what has been filled in, and point at the next empty field', () => {

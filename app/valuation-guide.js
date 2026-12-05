@@ -20,7 +20,10 @@
       { key: 'result', label: '理論株価', hint: '', target: '#pmv-summary' },
       { key: 'save', label: '保存', hint: '', target: null }
     ];
-    if (!view) return finish(out, [false, false, false, false, false]);
+    if (!view) {                                                    // nothing to go to before the analysis
+      for (const x of out.slice(1)) x.target = null;
+      return finish(out, [false, false, false, false, false]);
+    }
     const set = view.settings, keys = KEYS.filter(k => set.scenarios[k]);
     const years = k => view.need.map(fy => set.scenarios[k].years.findIndex(y => y.fiscalYear === fy));
 
