@@ -62,6 +62,7 @@ export async function companyFinancials(ticker, { fetchJson = getJson, fetchText
     annual: out.annual.slice(-6).map(({ accn, filed, ...a }) => a),
     latest: out.latest,
     balance: out.balance,
+    ...(valuation ? { sharesOutstanding: out.shares } : {}),
     evaluation: evaluate(out, { ticker, price: quote?.price ?? null }),
     definitions: out.definitions,
     status: 'verification-pending' // 売買判断用の正式機能としてはまだ公開しない

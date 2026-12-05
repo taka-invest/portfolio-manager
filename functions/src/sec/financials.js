@@ -46,18 +46,24 @@ export const CONCEPTS = {
   dilutedShares: ['WeightedAverageNumberOfDilutedSharesOutstanding'],
   costOfRevenue: ['CostOfRevenue', 'CostOfGoodsAndServicesSold'],
   buyback: ['PaymentsForRepurchaseOfCommonStock'],
-  stockIssued: ['ProceedsFromIssuanceOfCommonStock']
+  stockIssued: ['ProceedsFromIssuanceOfCommonStock'],
+  // Added back in operating cash flow; the DCF screen can take it out again.
+  shareBasedComp: ['ShareBasedCompensation', 'AllocatedShareBasedCompensationExpense']
 };
 // Point-in-time (balance sheet) concepts.
 export const INSTANT_CONCEPTS = {
   cash: ['CashAndCashEquivalentsAtCarryingValue'],
   equity: ['StockholdersEquity'],
-  longTermDebt: ['LongTermDebtNoncurrent', 'LongTermDebt']
+  longTermDebt: ['LongTermDebtNoncurrent', 'LongTermDebt'],
+  // For the DCF screen: debt due within a year, short-term borrowings and marketable securities.
+  longTermDebtCurrent: ['LongTermDebtCurrent'],
+  shortTermBorrowings: ['ShortTermBorrowings', 'CommercialPaper'],
+  shortTermInvestments: ['ShortTermInvestments', 'MarketableSecuritiesCurrent', 'AvailableForSaleSecuritiesDebtSecuritiesCurrent']
 };
 const UNITS = { epsDiluted: 'USD/shares', epsBasic: 'USD/shares', dilutedShares: 'shares' };
 // Per-share and share-count values cannot be differenced into quarters.
 const ADDITIVE = new Set(['revenue', 'grossProfit', 'operatingIncome', 'netIncome', 'netIncomeContinuing', 'operatingCashFlow', 'capex',
-  'costOfRevenue', 'buyback', 'stockIssued']);
+  'costOfRevenue', 'buyback', 'stockIssued', 'shareBasedComp']);
 
 /** All duration facts for a metric, merged across fallback tags, one per exact period. */
 export function durationFacts(companyfacts, metric) {
@@ -451,6 +457,7 @@ export function analyzeFacts(companyfacts) {
     const fcfTtmParts = ['operatingCashFlow', 'capex'].map(m => ttm(series[m].q, r.end));
     const fcfTtm = fcfTtmParts.every(Boolean) ? fcfTtmParts[0].val - fcfTtmParts[1].val : null;
     const opTtm = ttm(series.operatingIncome.q, r.end);
+    const sbcTtm = ttm(series.shareBasedComp.q, r.end);
     const opPrev = yearAgo(series.operatingIncome.q, r.end);
     const opTtmPrev = opPrev ? sameBasis(opTtm, ttm(series.operatingIncome.q, opPrev.end)) : null;
     const epsTtm = perShare.ttmEps(r.end);
@@ -481,7 +488,7 @@ export function analyzeFacts(companyfacts) {
       fcfMarginPct: round(pct(fcf, r.val)),
       revenueYoYPct: round(revYoY),
       revenueTtm: revTtm?.val ?? null, revenueTtmYoYPct: round(revTtmYoY),
-      operatingIncomeTtm: opTtm?.val ?? null, fcfTtm,
+      operatingIncomeTtm: opTtm?.val ?? null, fcfTtm, shareBasedCompTtm: sbcTtm?.val ?? null,
       fcfMarginTtmPct: round(pct(fcfTtm, revTtm?.val)),
       epsDilutedTtm: epsTtm ? round(epsTtm.val, 2) : null, epsDilutedTtmBasis: epsTtm?.basis ?? null,
       epsDilutedYoYPct: round(growthPct(eps?.val, epsPrev?.val)),

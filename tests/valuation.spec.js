@@ -319,3 +319,43 @@ test('across holdings without a login: one message, no request', async ({ page }
   await expect(page.locator('#pmv-across-out')).toBeEmpty();
   expect(calls.filter(c => c === '/api/financials')).toEqual([]);
 });
+
+test('DCF and reverse DCF: from the filings, recalculated without a request, never saved', async ({ page }) => {
+  const fin = company();
+  const last = fin.quarters.at(-1);
+  Object.assign(last, { revenueTtm: 4e9, fcfTtm: 8e8, shareBasedCompTtm: 2e8 });
+  fin.latest = last;
+  fin.balance = { cash: { end: last.end, val: 1e9 }, longTermDebt: { end: '2021-12-31', val: 0, tag: 'LongTermDebtNoncurrent' } };
+  const calls = await open(page, { response: fin });
+  const dcf = page.locator('#pmv-dcf');
+  await dcf.getByText('簡易DCF・Reverse DCF').click();
+  const facts = dcf.getByRole('region', { name: 'DCFの出発点' });
+  await expect(facts).toContainText('マージン 20.0%');
+  await expect(facts).toContainText('売上の 5.0%');
+  await expect(facts).toContainText('使わない（2021-12-31の古い値）');
+  await expect(dcf).toContainText('借入がなければ「借入金」に0を入力');                 // an old or missing figure is not taken as zero
+  await expect(dcf.getByLabel('最終年のFCFマージン（株式報酬を引く前）%')).toHaveValue('20');
+  const before = calls.length;
+  await dcf.getByLabel(/^借入金（百万ドル/).fill('0');
+  const both = dcf.getByRole('region', { name: '今の株価と整合する売上成長率' });
+  await expect(both.locator('tr', { hasText: '株式報酬を引く前のFCF' })).toContainText(/年平均 [+-][\d.]+%/);
+  await expect(both.locator('tr', { hasText: '株式報酬を引いたFCF（下の表）' })).toContainText(/約[\d.]+倍/);
+  const growthOf = async name => Number((await both.locator('tr', { hasText: name }).locator('td').first().textContent()).match(/([+-][\d.]+)%/)[1]);
+  expect(await growthOf('株式報酬を引いたFCF')).toBeGreaterThan(await growthOf('株式報酬を引く前のFCF'));   // less cash needs more growth
+  await expect(dcf.getByRole('region', { name: '整合する売上成長率（予測年数×割引率）' }).locator('tbody tr')).toHaveCount(3);
+  await expect(dcf).toContainText('売上成長率が未入力');
+  await dcf.getByLabel('DCFの売上成長率（年平均）%').fill('15');
+  await expect(dcf).toContainText(/が10年目より先（永久成長）の分です/);
+  await expect(dcf).toContainText(/10年後の売上は今の約4\.0倍です/);
+  await expect(dcf.getByRole('region', { name: '1株あたり価値（割引率×永久成長率）' })).toContainText('$');
+  await dcf.getByRole('combobox', { name: '株式報酬' }).selectOption('keep');
+  await expect(both.locator('tr', { hasText: '株式報酬を引く前のFCF（下の表）' })).toBeVisible();
+  await dcf.getByLabel('永久成長率 %').fill('9');
+  await expect(dcf).toContainText('2ポイント以上');
+  expect(calls.length).toBe(before);
+  expect(await fits(page)).toBe(true);
+  await page.getByLabel('分析の根拠・メモ').fill('x');
+  await page.getByRole('button', { name: '保存して履歴に残す' }).click();
+  await expect(page.locator('#pmv-save-status')).toHaveText('保存しました。');
+  expect(JSON.stringify(await page.evaluate(() => window.saves))).not.toMatch(/discount|debtOwn|sharesOwn/);
+});
