@@ -481,7 +481,9 @@
     const mine = ++comparing, say = (text, warn = false) => {
       $('pmv-across-status').textContent = text; $('pmv-across-status').dataset.warn = String(warn); $('pmv-across-status').hidden = !text;
     };
-    const list = P.holdings(root.PMApp?.state?.()).filter(h => h.shares > 0 || h.targetPct > 0);
+    const quotes = root.PMApp?.market?.()?.quotes ?? {};
+    const list = P.holdings(root.PMApp?.state?.()).filter(h => h.shares > 0 || h.targetPct > 0)
+      .map(h => ({ ...h, marketUsd: quotes[h.ticker]?.usd > 0 ? quotes[h.ticker].usd * h.shares : null }));   // the portfolio's own value
     $('pmv-across-out').innerHTML = '';
     if (!list.length) return say('保有銘柄と目標配分がありません。', true);
     $('pmv-across').disabled = true;
@@ -498,7 +500,9 @@
       const out = await root.PMApi.call(`/api/financials?ticker=${encodeURIComponent(holding.ticker)}&view=valuation`, { kind: '理論株価分析' });
       if (out.error || !out.data?.latest) return { holding, item: { error: out.error ?? 'SECに四半期の売上データがありません。' } };
       try {
+        const yearEnd = out.data.annual?.at(-1)?.end.slice(5);               // the date compute() annualises to
         return { holding, item: { c: M.compute(out.data, saved.payload, out.data.quote?.price ?? null), fiscalYear: saved.payload.fiscalYear,
+          evalDate: yearEnd ? `${saved.payload.fiscalYear}-${yearEnd}` : null,
           savedAt: saved.history[0]?.createdAt ?? null, stale: Boolean(saved.history[0] && saved.history[0].source.periodEnd < out.data.latest.end) } };
       } catch { return { holding, item: { error: '保存した前提で計算できませんでした。' } }; }
     };
@@ -527,23 +531,31 @@
       .filter(Boolean).join('<br>') || '—';
     const keys = ['bear', 'base', 'bull'], t = out.total;
     const prices = table('銘柄ごとの理論株価', ['銘柄', '保有株数', '目標比率', '評価年度末', '現在株価', ...keys.map(k => NAMES[k]), '状態'],
-      out.rows.map(r => row([name(r), r.shares.toLocaleString('ja-JP'), fin(r.targetPct) ? r.targetPct + '%' : '—', r.fiscalYear ?? '—',
+      out.rows.map(r => row([name(r), r.shares.toLocaleString('ja-JP'), fin(r.targetPct) ? r.targetPct + '%' : '—',
+        r.evalDate ? `${esc(r.evalDate)}<br><span class="pm-muted">${esc(r.fiscalYear)}年度</span>` : '—',
         usd(r.price), ...keys.map(k => scenario(r, k)), state(r)])));
     const money = v => (out.fx ? yen(v.jpy) : usd(v.usd));
     const held = out.rows.filter(r => r.status === 'ok' && r.shares > 0);
-    const values = held.length ? table('円建ての将来評価額', ['銘柄', '現在', ...keys.map(k => NAMES[k])], [
+    const totalCell = x => `<b>${money(x)}</b>${fin(x.upside) ? `<br><span class="${cls(x.upside)}">${pct(x.upside)}</span>` : ''}`
+      + (fin(x.perYear) ? `<br><span class="pm-muted">年率 ${pct(x.perYear)}</span>` : '');
+    const label = !t ? '' : t.sameDate ? `<b>合計</b><br><span class="pm-muted">${esc(t.date)}時点</span>` : '<b>参考合算</b><br><span class="pm-muted">評価時点が違う</span>';
+    const values = t ? table('将来評価額', ['銘柄', '現在', ...keys.map(k => NAMES[k])], [
       ...held.map(r => row([esc(r.ticker), money(r), ...keys.map(k => money(r.scenarios[k]))])),
-      row(['<b>合計</b>', `<b>${money(t)}</b>`, ...keys.map(k => `<b>${money(t.scenarios[k])}</b><br><span class="${cls(t.scenarios[k].upside)}">${pct(t.scenarios[k].upside)}</span>`
-        + (fin(t.scenarios[k].perYear) ? `<br><span class="pm-muted">年率 ${pct(t.scenarios[k].perYear)}</span>` : ''))])]) : '';
-    const notes = [
-      out.fx ? `為替は ${out.fx.toFixed(2)}円/ドルのまま計算しています${fresh ? '' : '（最新ではないレート）'}。将来の為替の変動は含みません。`
+      row([label, `<b>${money(t)}</b>`, ...keys.map(k => totalCell(t.scenarios[k]))])]) : '';
+    const rateAt = fx?.at ? time(new Date(fx.at).toISOString()) : fx?.date ?? '';
+    const notes = !t ? ['集計できる保有銘柄がありません（保存した分析があり、Bear・Base・Bullの理論株価がそろった保有銘柄だけを集計します）。'] : [
+      'それぞれの保有銘柄が、同じ名前のシナリオになった場合の条件付きの合計です。確率や最大損失を示すものではありません。',
+      t.sameDate ? '' : `評価年度末が銘柄ごとに違うため（${t.dates.map(d => d ?? '不明').join('・')}）、時点の違う値を足した参考合算です。上昇余地と年率は出しません。`,
+      fin(t.coverage) ? `分析カバー率 ${plain(t.coverage)}：保有株式の評価額のうち、この合計に含まれる割合です。残りは含みません。`
+        : '保有株式すべての株価がそろっていないため、分析カバー率を計算できません。',
+      t.stale.length ? `再評価が必要な銘柄を含みます：${t.stale.join('、')}（合計の現在評価額の ${plain(t.staleShare)}）。前回の前提のままです。` : ''
+    ];
+    notes.push(out.left.length ? `合計に含めていない保有銘柄：${out.left.join('、')}（保存した分析がない、取得に失敗した、または理論株価がそろっていない）。` : '',
+      out.fx ? `為替は ${out.fx.toFixed(2)}円/ドル（${rateAt}${fresh ? '' : '、最新ではないレート'}）に固定した円換算です。将来の為替の変動は含みません。`
         : '為替を取得できていないため、ドル建てで表示しています。',
-      t.years.length > 1 ? `評価年度末が銘柄ごとに違います（${t.years.join('・')}年度）。合計は時点の違う値を足したもので、年率は各銘柄の年率を現在の評価額で加重平均しています。` : '',
-      t.left.length ? `合計に含めていない保有銘柄：${t.left.join('、')}（保存した分析がない、またはBear・Base・Bullのいずれかの理論株価がない）。` : '',
-      '配当・税・手数料と現金は含みません。理論株価の差だけを理由に、配分や売買計画を変えることはしません。'
-    ].filter(Boolean);
+      '配当・税・手数料と現金は含みません。理論株価の差だけを理由に、配分や売買計画を変えることはしません。');
     return `<h4>銘柄ごとの理論株価</h4>${prices}${values ? `<h4>${out.fx ? '円建ての' : ''}将来評価額（保有株数 × 理論株価）</h4>${values}` : ''}
-      <ul class="pm-muted pm-small">${notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>`;
+      <ul class="pm-muted pm-small">${notes.filter(Boolean).map(n => `<li>${esc(n)}</li>`).join('')}</ul>`;
   }
 
   function init() {

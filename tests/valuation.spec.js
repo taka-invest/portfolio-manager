@@ -272,7 +272,12 @@ test('across holdings: saved assumptions only, in yen at today\'s rate, and the 
   await page.goto('/portfolio_manager.html#valuation');
   const look = () => page.evaluate(() => JSON.stringify([window.PMApp.state(), Object.entries(localStorage).sort()]));
   const before = await look();
-  await page.evaluate(() => { window.PMApp.market().fx = { kind: 'manual', rate: 150, at: Date.now() }; });
+  await page.evaluate(() => {
+    const m = window.PMApp.market();
+    m.fx = { kind: 'manual', rate: 150, at: Date.now() };
+    m.quotes.PLTR = { usd: 100 };
+    m.quotes.NVDA = { usd: 50 };
+  });
   await page.getByText('保有銘柄の横断比較').click();
   await page.getByRole('button', { name: '保存した前提で比較する' }).click();
   const prices = page.getByRole('region', { name: '銘柄ごとの理論株価' });
@@ -280,10 +285,14 @@ test('across holdings: saved assumptions only, in yen at today\'s rate, and the 
   await expect(prices.locator('tr', { hasText: 'NVDA' })).toContainText('未分析');
   // Only the ticker with a saved analysis asks for its filings.
   expect(calls.filter(c => c.startsWith('/api/financials')).map(c => new URL(c, 'http://x').searchParams.get('ticker'))).toEqual(['PLTR']);
-  const values = page.getByRole('region', { name: '円建ての将来評価額' });
+  const values = page.getByRole('region', { name: '将来評価額' });
   await expect(values.locator('tr', { hasText: '合計' })).toContainText('¥225,000');                 // 15 shares × $100 × 150
-  await expect(page.locator('#pmv-across-out')).toContainText('150.00円/ドル');
-  await expect(page.locator('#pmv-across-out')).toContainText('合計に含めていない保有銘柄：NVDA');
+  await expect(values.locator('tr', { hasText: '合計' })).toContainText(`${payload.fiscalYear}-12-31時点`);
+  const notes = page.locator('#pmv-across-out ul');
+  await expect(notes).toContainText('150.00円/ドル');
+  await expect(notes).toContainText('合計に含めていない保有銘柄：NVDA');
+  await expect(notes).toContainText('条件付きの合計');
+  await expect(notes).toContainText('分析カバー率 88.2%');                                    // 1,500 of 1,700 dollars
   expect(await fits(page)).toBe(true);
   expect(await look()).toBe(before);
   await prices.getByRole('button', { name: 'PLTR' }).click();

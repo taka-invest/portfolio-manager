@@ -18,7 +18,7 @@
 
   /**
    * One ticker. `item` is { error } when it could not be read, { c: null } without a saved analysis, else
-   * { c: compute(data, saved settings, price), fiscalYear, savedAt, stale }.
+   * { c: compute(data, saved settings, price), fiscalYear, evalDate (YYYY-MM-DD), savedAt, stale }.
    */
   function row(h, item, fx) {
     if (item?.error) return { ...h, status: 'error', reason: item.error };
@@ -32,27 +32,36 @@
     const usd = times(price, h.shares);
     const complete = price !== null && KEYS.every(k => scenarios[k].price !== null);
     return { ...h, status: complete ? 'ok' : 'partial', reason: price === null ? '株価を取得できない' : complete ? null : '理論株価がないシナリオがある',
-      fiscalYear: item.fiscalYear, savedAt: item.savedAt, stale: Boolean(item.stale), price, usd, jpy: times(usd, fx), scenarios };
+      fiscalYear: item.fiscalYear, evalDate: item.evalDate ?? null, savedAt: item.savedAt, stale: Boolean(item.stale), price, usd, jpy: times(usd, fx), scenarios };
   }
 
   /**
    * Rows and the total of the held shares. Only tickers with all three scenario prices are added up, so
-   * each scenario total is compared with the current value of the same shares.
+   * each scenario total is compared with the current value of the same shares. `holding.marketUsd` is the
+   * portfolio's own value of the position, used for the order and the share of the holdings covered.
+   * A total of different dates is only a reference: no upside or rate is given for it.
    */
-  function compare(list, fx) {
+  function compare(list, fx, today = Date.now()) {
     const rate = finite(fx) && fx > 0 ? fx : null;
     const rows = list.map(({ holding, item }) => row(holding, item, rate))
-      .sort((a, b) => (b.usd ?? -1) - (a.usd ?? -1) || a.ticker.localeCompare(b.ticker));
-    const used = rows.filter(r => r.status === 'ok' && r.shares > 0);
-    const sum = get => used.reduce((a, r) => a + get(r), 0), now = sum(r => r.usd);
+      .sort((a, b) => (b.marketUsd ?? b.usd ?? -1) - (a.marketUsd ?? a.usd ?? -1) || a.ticker.localeCompare(b.ticker));
+    const held = rows.filter(r => r.shares > 0), used = held.filter(r => r.status === 'ok');
+    const sum = (get, from = used) => from.reduce((a, r) => a + get(r), 0);
+    const dates = [...new Set(used.map(r => r.evalDate))].sort(), date = dates.length === 1 ? dates[0] : null;
+    const years = date && Date.parse(date) > today ? (Date.parse(date) - today) / 864e5 / 365.25 : null;
+    if (!used.length) return { rows, fx: rate, total: null, left: held.map(r => r.ticker) };
+    const now = sum(r => r.usd);
     const scenarios = Object.fromEntries(KEYS.map(k => {
-      const usd = sum(r => r.scenarios[k].usd);
-      // Per year: each ticker's own rate, weighted by today's value. Left out unless every ticker has one.
-      const yearly = used.every(r => finite(r.scenarios[k].perYear)) && now > 0 ? sum(r => r.usd * r.scenarios[k].perYear) / now : null;
-      return [k, { usd, jpy: times(usd, rate), upside: now > 0 ? usd / now - 1 : null, perYear: used.length ? yearly : null }];
+      const usd = sum(r => r.scenarios[k].usd), upside = date && now > 0 ? usd / now - 1 : null;
+      // Per year: from the totals, over the common date. Not below one year.
+      return [k, { usd, jpy: times(usd, rate), upside, perYear: upside !== null && years >= 1 ? (usd / now) ** (1 / years) - 1 : null }];
     }));
-    return { rows, fx: rate, total: { tickers: used.map(r => r.ticker), usd: now, jpy: times(now, rate), scenarios,
-      years: [...new Set(used.map(r => r.fiscalYear))].sort(), left: rows.filter(r => r.shares > 0 && r.status !== 'ok').map(r => r.ticker) } };
+    const market = held.every(r => finite(r.marketUsd)) ? sum(r => r.marketUsd, held) : null;
+    const stale = used.filter(r => r.stale);
+    return { rows, fx: rate, left: held.filter(r => r.status !== 'ok').map(r => r.ticker), total: {
+      tickers: used.map(r => r.ticker), usd: now, jpy: times(now, rate), scenarios, date, dates, sameDate: date !== null,
+      coverage: market > 0 ? sum(r => r.marketUsd) / market : null,
+      stale: stale.map(r => r.ticker), staleShare: now > 0 ? sum(r => r.usd, stale) / now : null } };
   }
 
   const api = { holdings, row, compare };
