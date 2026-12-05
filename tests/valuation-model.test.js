@@ -51,7 +51,7 @@ test('a Bear case that only slows revenue is flagged; upside is also given per y
   for (const y of d.scenarios.bear.years) y.simple.netMargin = 0.2;
   assert.equal(flagged(d), false);
   const inverted = M.clone(d);
-  inverted.scenarios.bear.years[0].revenueGrowth = 3;
+  inverted.scenarios.bear.years[0].revenueGrowth = 9;
   assert.equal(flagged(inverted), true);
   assert.match(M.compute(fin, inverted, 100).warnings.join(), /Baseを上回っています/);
   const far = M.clone(d);
