@@ -319,3 +319,34 @@ test('across holdings without a login: one message, no request', async ({ page }
   await expect(page.locator('#pmv-across-out')).toBeEmpty();
   expect(calls.filter(c => c === '/api/financials')).toEqual([]);
 });
+
+test('DCF and reverse DCF: from the filings, recalculated without a request, never saved', async ({ page }) => {
+  const fin = company();
+  const last = fin.quarters.at(-1);
+  Object.assign(last, { revenueTtm: 4e9, fcfTtm: 8e8 });
+  fin.latest = last;
+  fin.balance = { cash: { end: last.end, val: 1e9 }, longTermDebt: null };
+  const calls = await open(page, { response: fin });
+  const dcf = page.locator('#pmv-dcf');
+  await dcf.getByText('DCF・Reverse DCF').click();
+  await expect(dcf.getByRole('region', { name: 'DCFの出発点' })).toContainText('マージン 20.0%');
+  await expect(dcf).toContainText('借入がなければ「長期借入金」に0を入力');           // missing debt is not taken as zero
+  await expect(dcf.getByLabel('最終年のFCFマージン %')).toHaveValue('20');
+  const before = calls.length;
+  await dcf.getByLabel(/長期借入金（百万ドル/).fill('0');
+  await expect(dcf).toContainText(/株価 \$100\.00 は、10年間 年平均 [+-][\d.]+% の売上成長を織り込んでいます/);
+  await expect(dcf.getByRole('region', { name: '織り込む売上成長率（予測年数×割引率）' }).locator('tbody tr')).toHaveCount(3);
+  await expect(dcf).toContainText('売上成長率が未入力');
+  await dcf.getByLabel('DCFの売上成長率（年平均）%').fill('15');
+  await expect(dcf).toContainText(/DCF：入力した成長率での1株あたり価値/);
+  await expect(dcf).toContainText(/企業価値のうち [\d.]+% が10年目より先/);
+  await expect(dcf.getByRole('region', { name: '1株あたり価値（割引率×永久成長率）' })).toContainText('$');
+  await dcf.getByLabel('永久成長率 %').fill('9');
+  await expect(dcf).toContainText('2ポイント以上');
+  expect(calls.length).toBe(before);
+  expect(await fits(page)).toBe(true);
+  await page.getByLabel('分析の根拠・メモ').fill('x');
+  await page.getByRole('button', { name: '保存して履歴に残す' }).click();
+  await expect(page.locator('#pmv-save-status')).toHaveText('保存しました。');
+  expect(JSON.stringify(await page.evaluate(() => window.saves))).not.toMatch(/discount|terminal|debtOwn/);
+});

@@ -2,7 +2,7 @@
 // 理論株価分析の画面。計算は research/valuation.js と app/valuation-model.js。
 // Typing recalculates on this page without any request; only "分析する" and "保存" talk to a server.
 ((root) => {
-  const M = root.PMValuationModel, V = root.PMValuation, R = root.PMValuationReview, P = root.PMValuationPortfolio;
+  const M = root.PMValuationModel, V = root.PMValuation, R = root.PMValuationReview, P = root.PMValuationPortfolio, F = root.PMValuationDcf;
   const $ = id => document.getElementById(id);
   const esc = v => root.PMApi.esc(v);
   const fin = v => typeof v === 'number' && Number.isFinite(v);
@@ -48,11 +48,13 @@
     if (!out.data.latest) return status('取得失敗：SECに四半期の売上データがありません。', true);
     s = { ticker, data: out.data, settings: saved.payload ?? M.defaults(out.data), revision: saved.revision,
       history: saved.history, saveError: saved.error, ownPrice: null, target: null, range: {}, restored: null, dirty: false,
-      market: null, marketBasis: null, marketProof: '', marketError: '', typed: [], against: null };             // consensus: this screen only, never saved
+      market: null, marketBasis: null, marketProof: '', marketError: '', typed: [], against: null,               // consensus: this screen only, never saved
+      dcf: { discount: 0.1, terminal: 0.03, years: 10, margin: null, growth: null, cashOwn: null, debtOwn: null } };                           // DCF: this screen only, never saved
     status('');
     $('pmv-body').hidden = false;
     renderInputs();
     renderConsensus();
+    renderDcf();
     renderResults();
     renderSave();
     return undefined;
@@ -77,6 +79,7 @@
     const c = M.compute(s.data, s.settings, price());
     renderSummary(c);
     renderComparison(c);
+    renderDcfOut(c);
     if (!c.base.revenue) { $('pmv-detail').innerHTML = ''; return; }       // nothing to calculate from yet
     const opened = Object.fromEntries([...$('pmv-detail').querySelectorAll('details')].map(d => [d.firstElementChild.textContent, d.open]));
     $('pmv-detail').innerHTML = review(c) + reverse(c) + matrix(c) + stress(c) + perList(c) + models(c) + taxes(c);
@@ -474,6 +477,67 @@
     renderResults();
   }
 
+  // ── DCF and reverse DCF (research) ──────────────────────────────────────
+
+  function renderDcf() {
+    const c = M.compute(s.data, s.settings, price()), f = F.start(s.data, c.base.dilutedShares);
+    const round = v => (fin(v) ? Number((v * 100).toFixed(1)) : null);
+    // Starting points the owner can change: today's FCF margin and the Base plan's growth.
+    s.dcf.margin ??= f.fcfMargin > 0 ? round(f.fcfMargin) / 100 : null;
+    s.dcf.growth ??= fin(c.scenarios.base?.plannedGrowth) ? round(c.scenarios.base.plannedGrowth) / 100 : null;
+    const field = (key, label, scale, step) => `<label>${label}<input type="number" inputmode="decimal" step="${step}" data-dcf="${key}" data-scale="${scale}"
+      value="${fin(s.dcf[key]) ? Number((s.dcf[key] / scale).toPrecision(10)) : ''}"></label>`;
+    $('pmv-dcf').innerHTML = card('DCF・Reverse DCF（研究・参考値）', `
+      <p class="pm-muted pm-small">フリーキャッシュフロー（営業CF − 設備投資）を割り引いた参考値です。上のPERによる理論株価とは別の方法で、保存しません。
+        Reverse DCFは、今の株価が「何年間、年何%の売上成長」を織り込んでいるかを逆算します。</p>
+      <div class="pmv-fields">
+        ${field('discount', '割引率 %', 0.01, 0.1)}${field('terminal', '永久成長率 %', 0.01, 0.1)}${field('years', '予測年数', 1, 1)}
+        ${field('margin', '最終年のFCFマージン %', 0.01, 0.1)}${field('growth', 'DCFの売上成長率（年平均）%', 0.01, 0.1)}
+        ${field('cashOwn', '現金（百万ドル、空欄はSECの値）', 1e6, 1)}${field('debtOwn', '長期借入金（百万ドル、空欄はSECの値）', 1e6, 1)}
+      </div>
+      <div id="pmv-dcf-out"></div>`);
+  }
+
+  function renderDcfOut(c) {
+    if (!$('pmv-dcf-out')) return;
+    const f = F.start(s.data, c.base.dilutedShares), now = price(), d = s.dcf;
+    const p = { ...f, discount: d.discount, terminal: d.terminal, years: d.years, margin: d.margin, growth: d.growth, cash: d.cashOwn ?? f.cash, debt: d.debtOwn ?? f.debt };
+    const date = d => (d ? `<br><span class="pm-muted">${esc(d)}時点</span>` : '');
+    const facts = table('DCFの出発点', ['項目', '値'], [
+      row([`売上（直近12か月） ${tag('actual')}`, big(f.revenue) + date(f.asOf)]),
+      row([`FCF（直近12か月） ${tag('actual')}`, big(f.fcf) + (fin(f.fcfMargin) ? `（マージン ${plain(f.fcfMargin)}）` : '')]),
+      row([`現金・現金同等物 ${fin(d.cashOwn) ? tag('own') : tag('actual')}`, fin(d.cashOwn) ? big(d.cashOwn) : big(f.cash) + date(f.cashAsOf)]),
+      row([`長期借入金 ${fin(d.debtOwn) ? tag('own') : tag('actual')}`, fin(d.debtOwn) ? big(d.debtOwn) : big(f.debt) + date(f.debtAsOf)]),
+      row(['希薄化後株数', fin(f.shares) ? (f.shares / 1e6).toFixed(1) + '百万株' : '—'])]);
+    const why = F.problem(p);
+    if (why) { $('pmv-dcf-out').innerHTML = facts + `<p class="pm-callout pm-small" data-warn="true">計算できません：${esc(why)}</p>`; return; }
+    const growth = x => (x.reason ? `<span class="pm-muted">${esc(x.reason)}</span>` : x.below !== undefined ? `${pct(x.below, 0)}未満`
+      : x.above !== undefined ? `${pct(x.above, 0)}超` : `年平均 ${pct(x.growth)}`);
+    const back = F.implied(p, now), v = F.value(p);
+    const reverse = `<h4>Reverse DCF：今の株価が織り込む売上成長率</h4>
+      <p>${now ? `株価 ${usd(now)} は、${p.years}年間 <b>${growth(back)}</b> の売上成長を織り込んでいます（FCFマージンが${plain(p.margin)}まで動き、割引率${plain(p.discount)}・永久成長率${plain(p.terminal)}の場合）。` : '株価がないため逆算できません。'}</p>
+      ${now ? table('織り込む売上成長率（予測年数×割引率）', ['予測年数', ...[-0.02, 0, 0.02].map(d => `割引率 ${plain(p.discount + d)}`)],
+    F.impliedTable(p, now).map(r => row([`${r.years}年`, ...r.cells.map(growth)]))) : ''}`;
+    const dcf = `<h4>DCF：入力した成長率での1株あたり価値</h4>
+      <p>${v.reason ? esc(v.reason) : `<b>${usd(v.price)}</b>${now ? `（現在株価との差 <span class="${cls(v.price / now - 1)}">${pct(v.price / now - 1)}</span>）` : ''}。
+        企業価値のうち <b>${plain(v.terminalShare)}</b> が${p.years}年目より先（永久成長）の分です。`}</p>
+      ${v.reason ? '' : table('1株あたり価値（割引率×永久成長率）', ['割引率', ...[-0.01, 0, 0.01].map(d => `永久成長率 ${plain(p.terminal + d)}`)],
+    F.valueTable(p).map(r => row([plain(r.discount), ...r.cells.map(x => (x.reason ? '—' : usd(x.price)))])))}`;
+    $('pmv-dcf-out').innerHTML = facts + reverse + dcf + `<ul class="pm-muted pm-small">
+      <li>FCFから株式報酬を差し引いていません。株式報酬が多い企業では価値を高めに出します。</li>
+      <li>現金は現金・現金同等物だけで、短期の有価証券は含みません。借入は長期借入金だけで、リースや短期借入金は含みません。</li>
+      <li>株数は今の希薄化後株数のままで、今後の増減は入れていません。期末に割り引く2段階モデルです。</li>
+      <li>高成長企業では価値の大半が遠い将来の分になり、割引率と永久成長率の小さな違いで大きく変わります。参考値として見てください。</li></ul>`;
+  }
+
+  function changeDcf(e) {
+    const key = e.target.dataset.dcf;
+    if (!key || e.type !== 'input') return;
+    const raw = e.target.value.trim(), n = raw === '' ? null : Number(raw) * Number(e.target.dataset.scale);
+    s.dcf[key] = key === 'years' ? (n === null ? null : Math.round(n)) : n === null || !Number.isFinite(n) ? null : Number(n.toPrecision(12));
+    renderDcfOut(M.compute(s.data, s.settings, price()));
+  }
+
   // ── Across holdings ─────────────────────────────────────────────────────
 
   let comparing = 0;
@@ -560,6 +624,7 @@
 
   function init() {
     $('pmv-across').addEventListener('click', compareAll);
+    $('pmv-dcf').addEventListener('input', changeDcf);
     $('pmv-across-out').addEventListener('click', e => {
       const b = e.target.closest('button[data-open]');
       if (!b) return;
