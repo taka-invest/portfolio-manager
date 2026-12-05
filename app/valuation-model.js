@@ -171,6 +171,58 @@
       tax: V.taxSensitivity(f.base, plan('base'), [0.15, 0.21, 0.25]) };
   }
 
+  // ── Analyst consensus: kept apart from the settings, so it is never saved ──
+
+  /** The provider's annual figures by this company's fiscal year; a date that is not its year end is dropped. */
+  function providerEstimates(fin, data, ownBasis = null) {
+    const anchor = fin.annual?.at(-1)?.end;
+    return !anchor ? [] : data.years.flatMap(y => {
+      const years = (Date.parse(y.date) - Date.parse(anchor)) / 864e5 / 365.25, k = Math.round(years);
+      return Math.abs(years - k) * 365.25 > 20 ? [] : [{ fiscalYear: Number(anchor.slice(0, 4)) + k, epsBasis: ownBasis ?? data.basis.basis,
+        revenue: y.revenue, eps: y.eps, source: data.provider, retrievedAt: data.retrievedAt.slice(0, 10) }];
+    });
+  }
+
+  /**
+   * Estimates the owner typed or pasted: [{ ticker, fiscalYear, epsBasis, revenueM, eps, source, retrievedAt }].
+   * One bad row refuses the whole list; a missing figure stays missing.
+   */
+  function parseEstimates(list, ticker, today) {
+    if (!Array.isArray(list) || !list.length || list.length > 20) throw new Error('1〜20件の配列（[ ] で囲む形式）にしてください');
+    return list.map((e, i) => {
+      const bad = text => { throw new Error(`${i + 1}件目：${text}`); };
+      const has = v => v !== null && v !== undefined, date = String(e?.retrievedAt ?? '');
+      if (e?.ticker !== ticker) bad(`銘柄コード（ticker）が ${ticker} ではありません`);
+      if (!Number.isInteger(e?.fiscalYear) || e.fiscalYear < 2000 || e.fiscalYear > 2100) bad('対象の会計年度がありません');
+      if (!has(e.revenueM) && !has(e.eps)) bad('売上かEPSを入力してください');
+      if (has(e.revenueM) && !(finite(e.revenueM) && e.revenueM > 0)) bad('売上は正の数で入力してください');
+      if (has(e.eps) && !finite(e.eps)) bad('EPSは数値で入力してください');
+      if (has(e.eps) && !['GAAP', 'Non-GAAP'].includes(e.epsBasis)) bad('EPSの基準（GAAP／Non-GAAP）がありません');
+      if (typeof e.source !== 'string' || !e.source.trim() || e.source.length > 200) bad('出典がありません');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !finite(Date.parse(date)) || date > today) bad('取得日（例：2026-12-01）を確認してください');
+      const part = avg => ({ avg: avg ?? null, low: null, high: null, count: null });
+      return { fiscalYear: e.fiscalYear, epsBasis: e.epsBasis ?? null, revenue: part(has(e.revenueM) ? e.revenueM * 1e6 : null),
+        eps: part(e.eps), source: e.source.trim(), retrievedAt: date };
+    });
+  }
+
+  /** Own scenarios against each estimate. EPS is compared only when the estimate is on the GAAP basis. */
+  function compareEstimates(c, estimates) {
+    const own = (key, fy) => (fy === c.base.fiscalYear ? { revenue: c.base.revenue, eps: null } : c.scenarios[key].years.find(y => y.fiscalYear === fy));
+    const gap = (a, b) => (finite(a) && b > 0 ? a / b - 1 : null);
+    return estimates.filter(e => e.fiscalYear >= c.base.fiscalYear).sort((a, b) => a.fiscalYear - b.fiscalYear).map(e => {
+      const before = estimates.find(x => x.source === e.source && x.fiscalYear === e.fiscalYear - 1);
+      const scenarios = {};
+      for (const key of Object.keys(c.scenarios)) {
+        const y = own(key, e.fiscalYear);
+        scenarios[key] = { revenue: y?.revenue ?? null, revenueGap: gap(y?.revenue, e.revenue.avg), growth: gap(y?.revenue, own(key, e.fiscalYear - 1)?.revenue),
+          eps: y?.eps ?? null, epsGap: e.epsBasis === 'GAAP' ? gap(y?.eps, e.eps.avg) : null };
+      }
+      return { ...e, growth: gap(e.revenue.avg, before?.revenue.avg), scenarios,
+        per: e.epsBasis === 'GAAP' && e.fiscalYear === c.base.fiscalYear + 1 ? V.per(c.price, e.eps.avg, 'nowNextFy', 'GAAP').value : null };
+    });
+  }
+
   /**
    * One history entry: the inputs, the minimum of reported figures needed to recompute them, and the
    * results. The market price, and anything it can be derived from (upside, stress test), is left out
@@ -190,7 +242,7 @@
       base: { ...c.base, ttm: c.ttm }, inputs: settings, outputs });
   }
 
-  const api = { SCHEMA, EXTRAPOLATION, DECAY, STRESS, facts, yearsNeeded, blankYear, defaults, applyGrowth, compute, snapshot, clone };
+  const api = { SCHEMA, EXTRAPOLATION, DECAY, STRESS, facts, yearsNeeded, blankYear, defaults, applyGrowth, compute, providerEstimates, parseEstimates, compareEstimates, snapshot, clone };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.PMValuationModel = api;
 })(globalThis);

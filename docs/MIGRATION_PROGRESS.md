@@ -355,3 +355,8 @@ etlifyunctions` 2026-09-17版）→ `functions/src/legacy/`: analyze / screener
 
 - PR #62（main `27adbf7`）：財務データの修正。Hosting → Functions 5本の順に反映し、スモーク 50/50 合格
 - SOFIの数値と投資判断が変わる（「判定対象外」）。比較表は `docs/FINANCIAL_VERIFICATION.md` の「V0」
+
+## 本番反映 理論株価分析V2（2026-12-05、オーナー承認「承認・本番反映」）
+
+- PR #64（main `59760d5`）：理論株価分析の画面、保存と分析履歴。V1の計算エンジンもここで初めて画面から使われる
+- Firestoreルール → Functions 5本 → Hosting の順に反映し、スモーク 50/50 合格。本番の画面はPC・スマホ幅で表示を確認。ログイン後の保存は本番では未確認（エミュレーターで確認済み）
