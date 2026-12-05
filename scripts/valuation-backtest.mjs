@@ -39,7 +39,11 @@ for (const t of tickers) {
     const err = g => (Number.isFinite(g) ? (1 + g) / actual - 1 : null);
     const e = Object.fromEntries('ABCEG'.split('').map(m => [m, err(r.models[m].growth)]));
     for (const k of KEEP) e['F' + k] = err(r.growth === null ? null : r.growth * k);
-    rows.push({ t, end: years[i].end, growth: r.growth, actual: actual - 1, e });
+    // Two years ahead: both years as stated in the 10-K of the second year.
+    const second = years[i + 2], last = second?.src.versions.find(v => v.form === '10-K');
+    const first = last && years[i].src.versions.find(v => v.accn === last.accn);
+    const twoYears = first && (Date.parse(second.end) - Date.parse(years[i].end)) / 864e5 < 745 ? last.val / first.val : null;
+    rows.push({ t, end: years[i].end, growth: r.growth, actual: actual - 1, e, twoYears, g: Object.fromEntries('ABEF'.split('').map(m => [m, r.models[m].growth])) });
     n++;
   }
   console.log(t, n + '年度');
@@ -62,8 +66,18 @@ report('保有銘柄のみ', rows.filter(r => mine.has(r.t)));
 // How far actual revenue fell from each model: (1 + actual) / (1 + predicted). The starting Bear / Bull
 // growth on the screen uses the 10% and 90% points (EXTRAPOLATION in app/valuation-model.js). Each model
 // keeps every year it can predict, so the sample can be larger than in the comparison above.
-console.log('\nモデルに対する実績の比');
-for (const m of ['A', 'B', 'E', 'F0.7']) {
-  const ratios = rows.map(r => r.e[m]).filter(v => v !== null).map(e => 1 / (1 + e)).sort((a, b) => a - b);
-  console.log(m.padEnd(5), ratios.length + '年度', [0.1, 0.5, 0.9].map(p => `${p * 100}%点 ${ratios[Math.floor((ratios.length - 1) * p)]?.toFixed(3)}`).join('、'));
+const points = list => {
+  const v = list.filter(Number.isFinite).sort((a, b) => a - b);
+  return `${String(v.length).padStart(3)}年度 ` + [0.1, 0.5, 0.9].map(p => `${p * 100}%点 ${v[Math.floor((v.length - 1) * p)]?.toFixed(3)}`).join('、');
+};
+const median = list => { const v = list.filter(Number.isFinite).sort((a, b) => a - b); return v[Math.floor((v.length - 1) / 2)]?.toFixed(3); };
+// The second year keeps DECAY of the first year's growth; which share fits is measured here.
+const ahead = (g, keep) => (1 + g) * (1 + g * keep);
+for (const [title, list] of [['全体', rows], ['モデルの成長率が30%以上', null], ['モデルの成長率が30%未満', null]]) {
+  console.log(`\nモデルに対する実績の比（${title}）`);
+  for (const m of ['A', 'B', 'E', 'F']) {
+    const used = list ?? rows.filter(r => (title.endsWith('以上') ? r.g[m] >= 0.3 : r.g[m] < 0.3));
+    console.log(m, '1年先', points(used.map(r => (Number.isFinite(r.g[m]) ? (1 + r.actual) / (1 + r.g[m]) : NaN))), `（${new Set(used.map(r => r.t)).size}社、モデルの成長率の中央値 ${median(used.map(r => r.g[m]))}）`);
+    for (const keep of [0.5, 0.7, 0.9]) console.log(`  2年先 ×${keep}`, points(used.map(r => (r.twoYears && Number.isFinite(r.g[m]) ? r.twoYears / ahead(r.g[m], keep) : NaN))));
+  }
 }

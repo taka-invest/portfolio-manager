@@ -2,7 +2,7 @@
 // 理論株価分析の画面。計算は research/valuation.js と app/valuation-model.js。
 // Typing recalculates on this page without any request; only "分析する" and "保存" talk to a server.
 ((root) => {
-  const M = root.PMValuationModel, V = root.PMValuation;
+  const M = root.PMValuationModel, V = root.PMValuation, R = root.PMValuationReview;
   const $ = id => document.getElementById(id);
   const esc = v => root.PMApi.esc(v);
   const fin = v => typeof v === 'number' && Number.isFinite(v);
@@ -48,7 +48,7 @@
     if (!out.data.latest) return status('取得失敗：SECに四半期の売上データがありません。', true);
     s = { ticker, data: out.data, settings: saved.payload ?? M.defaults(out.data), revision: saved.revision,
       history: saved.history, saveError: saved.error, ownPrice: null, target: null, range: {}, restored: null, dirty: false,
-      market: null, marketBasis: null, marketProof: '', marketError: '', typed: [] };             // consensus: this screen only, never saved
+      market: null, marketBasis: null, marketProof: '', marketError: '', typed: [], against: null };             // consensus: this screen only, never saved
     status('');
     $('pmv-body').hidden = false;
     renderInputs();
@@ -79,7 +79,7 @@
     renderComparison(c);
     if (!c.base.revenue) { $('pmv-detail').innerHTML = ''; return; }       // nothing to calculate from yet
     const opened = Object.fromEntries([...$('pmv-detail').querySelectorAll('details')].map(d => [d.firstElementChild.textContent, d.open]));
-    $('pmv-detail').innerHTML = reverse(c) + matrix(c) + stress(c) + perList(c) + models(c) + taxes(c);
+    $('pmv-detail').innerHTML = review(c) + reverse(c) + matrix(c) + stress(c) + perList(c) + models(c) + taxes(c);
     $('pmv-detail').querySelectorAll('details').forEach(d => { d.open = opened[d.firstElementChild.textContent] ?? d.open; });
   }
 
@@ -100,6 +100,8 @@
     if (!c.base.revenue) notes.unshift('基準の会計年度と売上を確認できません。「基準の値」に手入力すると計算できます。');
     else if (!fin(b.row?.eps) || !b.per.value) notes.unshift('理論株価を出すには、①売上成長率を選ぶか入力し、②評価時点のPERと根拠を入力してください。');
     if (s.restored) notes.unshift(`${time(s.restored)}の前提を、最新の決算と株価で計算し直しています。当時の結果は、下の分析履歴にあります。`);
+    if (s.history.length && s.history[0].source.periodEnd < c.latest.end)
+      notes.unshift(`再評価が必要：前回の保存後に新しい決算（${c.latest.end}）が出ています。「決算後の再評価」で差を確認し、前提を見直して保存してください。`);
     const typical = b.per.value ? null : V.requiredFor({ ...b.reverse, targetPrice: p, per: PERS[2] }).growth;
     $('pmv-summary').innerHTML = `<div class="pmv-cards">
       <div class="pmv-card"><small>${esc(s.ticker)}・現在株価</small><strong id="pmv-price">${p === null ? '取得失敗' : usd(p)}</strong>
@@ -108,6 +110,40 @@
         ${fin(typical) ? `<span>PER ${PERS[2]}倍なら、この株価に必要な売上成長率は <b>年平均 ${pct(typical)}</b></span>` : ''}</div>${cards}</div>
       ${c.base.fiscalYear ? `<p class="pm-muted pm-small">売上成長率は${c.base.fiscalYear}年度からの年平均。上昇余地に配当・税・為替は含みません。</p>` : ''}
       ${notes.length ? `<ul class="pm-callout pm-small pmv-notes" data-warn="true">${notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}`;
+  }
+
+  // ── Review after new results ────────────────────────────────────────────
+
+  function review(c) {
+    const title = '決算後の再評価';
+    if (!s.history.length) return card(title, '<p class="pm-muted pm-small">保存した分析がまだありません。保存すると、次の決算のあとに、前回との差と理由をここに表示します。</p>');
+    const i = s.against ?? R.pick(s.history, c.latest.end), h = s.history[i], r = R.review(s.data, c, h);
+    const show = { rate: plain, usd, shares: v => (fin(v) ? (v / 1e6).toFixed(1) + '百万株' : '—') };
+    const moved = x => (!fin(x.before) || !fin(x.now) ? '—' : x.unit === 'rate' ? `${x.now > x.before ? '+' : ''}${((x.now - x.before) * 100).toFixed(1)}ポイント`
+      : x.before > 0 ? pct(x.now / x.before - 1) : '—');
+    const keys = Object.keys(c.scenarios), signed = v => (!fin(v) ? '—' : Math.abs(v) < 0.005 ? usd(0) : `<span class="${cls(v)}">${v > 0 ? '+' : ''}${usd(v)}</span>`);
+    const PARTS = { base: '今年度の売上（実績と見込み）', growth: 'その先の売上成長率', margin: '純利益率', shares: '株数', per: 'PER', year: '評価する年度' };
+    const why = [...new Set(keys.map(k => r.scenarios[k].reason).filter(Boolean))];
+    const past = R.years(s.data, c, s.history);
+    return card(title, `<label class="pm-small">比べる分析 <select id="pmv-against">${s.history.map((x, n) =>
+    `<option value="${n}"${n === i ? ' selected' : ''}>${time(x.createdAt)}（決算 ${esc(x.source.periodEnd)}）</option>`).join('')}</select></label>
+      ${r.isNew ? '' : '<p class="pm-muted pm-small">この分析のあとに新しい決算は出ていません。差は、前提の変更によるものです。</p>'}
+      ${r.sameShares === null ? '<p class="pm-callout pm-small" data-warn="true">株式分割の影響を確認できないため、1株あたりの比較は参考にとどめてください。</p>' : ''}
+      ${r.isNew ? '<h4>決算の変化</h4>' + table('決算の変化', ['項目', '前回', '最新', '変化'], r.results.map(x => row([x.name, show[x.unit](x.before), show[x.unit](x.now), moved(x)]))) : ''}
+      ${r.quarters.length ? '<h4>前回の売上見込みと実績</h4>' + table('前回の売上見込みと実績', ['四半期', '前回の見込み', '実績', '差'],
+    r.quarters.map(q => row([esc(q.end), `${big(q.forecast)} ${tag(q.source)}`, `${big(q.actual)} ${tag('actual')}`, pct(q.error)]))) : ''}
+      <h4>理論株価が変わった理由</h4>
+      ${why.length ? `<p class="pm-muted pm-small">分解できないシナリオがあります：${esc(why.join('、'))}</p>` : ''}
+      ${table('理論株価が変わった理由', ['', ...keys.map(k => NAMES[k])], [
+    row(['前回の理論株価', ...keys.map(k => usd(r.scenarios[k].before))]),
+    ...Object.entries(PARTS).map(([p, name]) => row([name, ...keys.map(k => signed(r.scenarios[k].parts?.[p]))])),
+    row(['<b>現在の理論株価</b>', ...keys.map(k => `<b>${usd(r.scenarios[k].after)}</b>`)])])}
+      <p class="pm-muted pm-small">各行を足すと、前回と現在の差に一致します。前提を変えると、その分も入ります。市場予想は保存しないため、変化は「市場予想との比較」の30日・90日前からの差で見てください。</p>
+      <h4>年度予想の答え合わせ</h4>
+      ${past.length ? table('年度予想の答え合わせ', ['分析日・年度', 'Bear', 'Base', 'Bull', '実績', 'Baseとの差'], past.map(y =>
+    row([`${time(y.createdAt)}<br>${y.fiscalYear}年度`, ...['bear', 'base', 'bull'].map(k => `${big(y.forecast[k].revenue)}<br><small>EPS ${usd(y.forecast[k].eps)}</small>`),
+      `${big(y.revenue)} ${tag('actual')}<br><small>EPS ${usd(y.eps)}</small>`, pct(y.error)]))) : '<p class="pm-muted pm-small">年度の決算が出た予想は、まだありません。</p>'}`,
+    r.isNew);
   }
 
   const around = (v, list, d) => list.map(k => (k === 1 ? v : Number((v * k).toFixed(d))));
@@ -316,7 +352,7 @@
         ${[['perMin', 'PERの下限'], ['perMax', 'PERの上限'], ['epsMin', 'EPSの下限'], ['epsMax', 'EPSの上限']].map(([k, t]) =>
     `<label>感応度表：${t}<input type="number" min="0" step="any" data-range="${k}" value="${s.range[k] ?? ''}"></label>`).join('')}
       </div>
-      ${growths.length ? `<p class="pm-muted pm-small">${tag('model')} 出発点は過去の成長率を延ばした値で、予測や推奨ではありません。BearとBullは、過去205年度に翌年の売上が外れた幅（下位10%・上位10%）です。2年目以降は成長率を0.7倍ずつ減らす仮の前提で、確率を示す幅ではありません。</p>` : ''}
+      ${growths.length ? `<p class="pm-muted pm-small">${tag('model')} 出発点は過去の成長率を延ばした値で、予測や推奨ではありません。BearとBullは、過去205年度に翌年の売上が外れた幅（下位10%・上位10%）で、成長率が高いほど下に広くなります。2年目以降は成長率を0.7倍ずつ減らします。25社の過去の集計で、確率を示す幅ではありません。</p>` : ''}
       <p class="pm-muted pm-small">選んだモードの入力だけを計算に使います。もう一方の入力は残りますが、結果には影響しません。EPSはGAAPの希薄化後。</p>
       <p class="pm-muted pm-small">${tag('actual')} 直近12か月：営業利益率 ${plain(f.ttm.operatingMargin)}、純利益率 ${plain(f.ttm.netMargin)}${fin(burden) ? `、税と営業外の差し引き負担 ${plain(burden)}` : ''}</p>
       <div id="pmv-scenarios"></div>
@@ -390,13 +426,15 @@
     $('pmv-save').innerHTML = `<h3>保存と分析履歴</h3>
       <p class="pm-muted pm-small">前提と結果に加えて、計算に使った決算の値と提出番号を残します。履歴は変更・削除できません。株価と、株価から計算した値（上昇余地、ストレステスト）は保存しません。</p>
       <div class="pm-form"><label>分析の根拠・メモ<input id="pmv-reason" maxlength="500" placeholder="例：第3四半期の決算を反映"></label>
+        <label>投資仮説の評価（任意）<select id="pmv-verdict"><option value="">選ばない</option>${['改善', '維持', '要注意', '悪化'].map(v => `<option>${v}</option>`).join('')}</select></label>
         <div><button type="button" class="btn btn-primary" id="pmv-store"${s.revision === null ? ' disabled' : ''}>保存して履歴に残す</button></div></div>
       <p class="pm-callout pm-small" id="pmv-save-status" role="status"${message || s.saveError ? '' : ' hidden'}>${esc(message || s.saveError)}</p>
       ${rows.length ? table('分析履歴', ['日時', '根拠', 'モード', 'Bear（当時）', 'Base（当時）', 'Bull（当時）', '決算期', '操作'], rows) : '<p class="pm-muted pm-small">履歴はまだありません。</p>'}`;
   }
 
   async function store() {
-    const mine = s, reason = $('pmv-reason').value.trim();
+    const mine = s, note = $('pmv-reason').value.trim(), verdict = $('pmv-verdict').value;
+    const reason = note && verdict ? `【${verdict}】${note}` : note;
     const say = text => { $('pmv-save-status').textContent = text; $('pmv-save-status').hidden = false; };
     if (!reason) return say('分析の根拠を入力してください。');
     const payload = M.clone(s.settings), snapshot = M.snapshot(s.data, payload, reason);
@@ -410,7 +448,7 @@
         : String(e?.code).includes('permission-denied') ? '保存の許可がありません。' : '接続を確認して、もう一度お試しください。'));
     }
     mine.history.unshift({ ...snapshot, createdAt: new Date().toISOString() });
-    mine.restored = null;
+    mine.restored = mine.against = null;
     mine.dirty = JSON.stringify(mine.settings) !== JSON.stringify(payload);   // edited while saving
     if (s === mine) { renderSave('保存しました。'); renderResults(); }
     return undefined;
@@ -443,6 +481,12 @@
     });
     for (const type of ['input', 'change']) $('pmv-inputs').addEventListener(type, change);
     $('pmv-body').addEventListener('click', click);
+    $('pmv-detail').addEventListener('change', e => {
+      if (e.target.id !== 'pmv-against') return;
+      s.against = Number(e.target.value);
+      renderResults();
+      $('pmv-against').focus();
+    });
     $('pmv-consensus').addEventListener('change', e => {
       if (e.target.id === 'pmv-basis') s.marketBasis = e.target.value || null;
       else if (e.target.id === 'pmv-proof') s.marketProof = e.target.value.trim();

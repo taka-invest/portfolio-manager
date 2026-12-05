@@ -27,8 +27,11 @@ test('starting values come from filings; growth, PER and unfiled figures are lef
 test('growth model: the owner picks it; Bear and Bull carry the measured error of that model', () => {
   const fin = fixture(), d = start(fin), g = k => d.scenarios[k].years[0].revenueGrowth;
   close(g('base'), 0.5, 0.01);
-  close(1 + g('bear'), 1.5 * M.EXTRAPOLATION.B[0], 0.001);
-  close(1 + g('bull'), 1.5 * M.EXTRAPOLATION.B[1], 0.001);
+  close(1 + g('bear'), 1.5 * M.EXTRAPOLATION.B.fast[0], 0.001);
+  close(1 + g('bull'), 1.5 * M.EXTRAPOLATION.B.fast[1], 0.001);
+  // Fast growth has the wider downside, without a jump between the two groups.
+  assert.deepEqual([M.spread('B', 0), M.spread('B', 2)], [M.EXTRAPOLATION.B.slow, M.EXTRAPOLATION.B.fast]);
+  close(M.spread('B', 0.301)[0], M.spread('B', 0.299)[0], 0.005);
   close(d.scenarios.base.years[1].revenueGrowth, 0.35, 0.01);
   close(M.applyGrowth(fin, d, 'F').scenarios.base.years[0].revenueGrowth, 0.35, 0.01);
   assert.equal(M.applyGrowth(fin, d, 'C').growthModel, null);              // compounding quarters is not offered

@@ -7,9 +7,13 @@
   const SCHEMA = 1;
   const KEYS = ['bear', 'base', 'bull', 'superBull'];
   // Where next year's actual revenue fell against each model in past filings: 10% and 90% points
-  // (205 company-years, scripts/valuation-backtest.mjs). One year ahead only, revenue only.
-  const EXTRAPOLATION = { A: [0.773, 1.182], B: [0.824, 1.148], E: [0.742, 1.175], F: [0.852, 1.28] };
-  const DECAY = 0.7;        // assumption, not measured: growth kept from one year to the next
+  // (205 company-years, scripts/valuation-backtest.mjs), for years the model put below and above 30%
+  // growth. Fast growth fails harder, so the spread follows the growth rate between the two groups' medians.
+  const EXTRAPOLATION = { A: { slow: [0.913, 1.234], fast: [0.669, 1.124] }, B: { slow: [0.93, 1.231], fast: [0.656, 1.104] },
+    E: { slow: [0.911, 1.226], fast: [0.638, 1.103] }, F: { slow: [0.941, 1.286], fast: [0.726, 1.246] } };
+  const SLOW = 0.15, FAST = 0.5;
+  // Growth kept from one year to the next. Two years ahead this came out near the median for A, B and E.
+  const DECAY = 0.7;
   const STRESS = { compression: [0, 0.3, 0.5, 0.7], epsCut: [0, 0.2, 0.4] };
   const finite = v => typeof v === 'number' && Number.isFinite(v);
   const sum = list => (list.every(finite) ? list.reduce((s, v) => s + v, 0) : null);
@@ -47,7 +51,7 @@
     if (newer) warnings.push(`${release}に新しい決算が発表されています。SECの財務データ（${latest.end}まで）にはまだ入っていません`);
     if (factor !== 1) warnings.push('最新の決算書の後に株式分割がありました。手入力の株数とPERの前提を確認してください');
     return {
-      ext, warnings, latest,
+      ext, warnings, latest, splitFactor: factor,
       // Guidance for the quarter after the latest reported one; the owner confirms it before use.
       guidance: newer ? [] : (fin.guidance?.revenue ?? []).filter(g => g.period === 'quarter' && !g.segment),
       base: {
@@ -98,12 +102,18 @@
       scenarios: { bear: scenario(), base: scenario(), bull: scenario() } };
   }
 
+  /** [10% point, 90% point] of actual against predicted revenue, for a model that predicts this growth. */
+  function spread(model, growth) {
+    const { slow, fast } = EXTRAPOLATION[model], w = Math.min(1, Math.max(0, (growth - SLOW) / (FAST - SLOW)));
+    return [0, 1].map(i => slow[i] + (fast[i] - slow[i]) * w);
+  }
+
   /** Settings with every scenario's growth set from one extrapolation model (A, B, E or F). */
   function applyGrowth(fin, settings, model) {
     const next = clone(settings), f = facts(fin, settings), growth = f.ext.models?.[model]?.growth;
     next.growthModel = EXTRAPOLATION[model] && finite(growth) ? model : null;
     if (!next.growthModel) return next;
-    const [low, high] = EXTRAPOLATION[model], range = { bear: low, base: 1, bull: high, superBull: high };
+    const [low, high] = spread(model, growth), range = { bear: low, base: 1, bull: high, superBull: high };
     for (const key of Object.keys(next.scenarios)) {
       let g = (1 + growth) * range[key] - 1;
       for (const fy of yearsNeeded(f.base.fiscalYear, settings)) {
@@ -167,7 +177,7 @@
     if (soft.length) f.warnings.push(`Bearの${soft.join('と')}がBaseより低くありません。下落局面では、売上の鈍化・利益率の低下・PERの低下が同時に起こりえます`);
     if (bear.result.price > base.result.price) f.warnings.push('Bearの理論株価がBaseを上回っています。入力を確認してください');
     const stress = stressTest(nowNextFy, projected.base.find(y => y.fiscalYear === settings.fiscalYear + 1)?.eps, price);
-    return { ...f, price, need, nowTtm: V.per(price, f.ttm.eps, 'nowTtm', 'GAAP'), nowNextFy, stress, scenarios,
+    return { ...f, price, need, perBasis: settings.perBasis, nowTtm: V.per(price, f.ttm.eps, 'nowTtm', 'GAAP'), nowNextFy, stress, scenarios,
       tax: V.taxSensitivity(f.base, plan('base'), [0.15, 0.21, 0.25]) };
   }
 
@@ -242,7 +252,7 @@
       base: { ...c.base, ttm: c.ttm }, inputs: settings, outputs });
   }
 
-  const api = { SCHEMA, EXTRAPOLATION, DECAY, STRESS, facts, yearsNeeded, blankYear, defaults, applyGrowth, compute, providerEstimates, parseEstimates, compareEstimates, snapshot, clone };
+  const api = { SCHEMA, EXTRAPOLATION, spread, DECAY, STRESS, facts, yearsNeeded, blankYear, defaults, applyGrowth, compute, providerEstimates, parseEstimates, compareEstimates, snapshot, clone };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.PMValuationModel = api;
 })(globalThis);
