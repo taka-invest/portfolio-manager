@@ -48,7 +48,7 @@
     if (!out.data.latest) return status('取得失敗：SECに四半期の売上データがありません。', true);
     s = { ticker, data: out.data, settings: saved.payload ?? M.defaults(out.data), revision: saved.revision,
       history: saved.history, saveError: saved.error, ownPrice: null, target: null, range: {}, restored: null, dirty: false,
-      market: null, marketBasis: null, marketError: '', typed: [] };             // consensus: this screen only, never saved
+      market: null, marketBasis: null, marketProof: '', marketError: '', typed: [] };             // consensus: this screen only, never saved
     status('');
     $('pmv-body').hidden = false;
     renderInputs();
@@ -210,7 +210,7 @@
           ${field('retrievedAt', '取得日', 'type="date"')}
           <div><button type="button" class="btn btn-ghost" id="pmv-est-add">追加</button></div>
         </div>
-        <label class="pmv-json">JSON<textarea id="pmv-est-json" rows="4" maxlength="20000" placeholder='[{"fiscalYear":2028,"revenueM":1000,"eps":1.5,"epsBasis":"GAAP","source":"出典名","retrievedAt":"2026-12-01"}]'></textarea></label>
+        <label class="pmv-json">JSON<textarea id="pmv-est-json" rows="4" maxlength="20000" placeholder='[{"ticker":"${esc(s.ticker)}","fiscalYear":2028,"revenueM":1000,"eps":1.5,"epsBasis":"GAAP","source":"出典名","retrievedAt":"2026-12-01"}]'></textarea></label>
         <button type="button" class="btn btn-ghost" id="pmv-est-import">JSONを取り込む</button>
         <p class="pm-callout pm-small" id="pmv-est-status" role="status" hidden></p>
       </div></details>`, true);
@@ -234,9 +234,9 @@
     const value = id => $('pmv-est-' + id).value.trim(), figure = id => (value(id) === '' ? null : Number(value(id)));
     let list;
     try {
-      list = fromJson ? JSON.parse(value('json')) : [{ fiscalYear: figure('fiscalYear'), revenueM: figure('revenueM'), eps: figure('eps'),
+      list = fromJson ? JSON.parse(value('json')) : [{ ticker: s.ticker, fiscalYear: figure('fiscalYear'), revenueM: figure('revenueM'), eps: figure('eps'),
         epsBasis: value('epsBasis') || null, source: value('source'), retrievedAt: value('retrievedAt') }];
-      list = M.parseEstimates(list, new Date().toISOString().slice(0, 10));
+      list = M.parseEstimates(list, s.ticker, new Date().toISOString().slice(0, 10));
     } catch (e) { return say('追加していません。' + (e instanceof SyntaxError ? 'JSONの形式が正しくありません。' : e.message)); }
     const same = (a, b) => a.fiscalYear === b.fiscalYear && a.source === b.source;
     s.typed = [...s.typed.filter(a => !list.some(b => same(a, b))), ...list];
@@ -245,7 +245,8 @@
   }
 
   function renderComparison(c) {
-    const market = s.market && M.providerEstimates(s.data, s.market, s.marketBasis), list = M.compareEstimates(c, [...(market ?? []), ...s.typed]);
+    const unproven = s.marketBasis === 'GAAP' && !s.marketProof;              // GAAP by choice needs a source
+    const market = s.market && M.providerEstimates(s.data, s.market, unproven ? null : s.marketBasis), list = M.compareEstimates(c, [...(market ?? []), ...s.typed]);
     const keys = Object.keys(c.scenarios), range = (x, f) => (fin(x.low) && fin(x.high) ? `<br><small>${f(x.low)}〜${f(x.high)}${x.count ? `・${x.count}人` : ''}</small>` : '');
     const vs = (v, g, f) => (fin(v) ? `${f(v)}<br><small>${fin(g) ? '市場予想比 ' + pct(g) : '比較なし'}</small>` : '—');
     const moved = x => [['30日前', x.ago30], ['90日前', x.ago90]].filter(([, v]) => v > 0 && x.avg > 0).map(([t, v]) => `${t}から ${pct(x.avg / v - 1)}`).join('<br>') || '—';
@@ -256,9 +257,11 @@
         fin(e.per) ? `現在株価のPER ${times(e.per)}` : ''])]);
     const soft = list.filter(e => e.fiscalYear > c.base.fiscalYear && e.scenarios.bear.revenueGap > 0).map(e => e.fiscalYear + '年度');
     const b = s.market?.basis;
-    const note = !b ? '' : `<p class="pm-small">EPSの基準：過去${b.compared}回の決算のうち、SECのGAAP EPSと一致したのは${b.same}回（${b.basis ? b.basis + 'と推定' : '判定できません'}）。GAAPの場合だけ、自分のEPSとの差とPERを計算します。
+    const note = !b ? '' : `<p class="pm-small">EPSの基準：過去${b.compared}回の決算のうち、SECのGAAP EPSと一致したのは${b.same}回（${b.basis ? b.basis + 'と推定' : '判定できません'}）。過去の実績からの推定で、予想の基準が確認できたわけではありません。GAAPの場合だけ、自分のEPSとの差とPERを計算します。
       <label>EPSの基準 <select id="pmv-basis">${[['', '自動判定のまま'], ['GAAP', 'GAAPとして扱う'], ['Non-GAAP', 'Non-GAAPとして扱う']].map(([v, t]) =>
-    `<option value="${v}"${(s.marketBasis ?? '') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label></p>`;
+    `<option value="${v}"${(s.marketBasis ?? '') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+      ${s.marketBasis === 'GAAP' ? `<label>確認した出典（必須） <input id="pmv-proof" maxlength="200" value="${esc(s.marketProof)}"></label>` : ''}
+      ${unproven ? '出典を入れるまで、自動判定のまま計算します。' : ''}</p>`;
     $('pmv-compare').innerHTML = `${s.marketError ? `<p class="pm-callout" data-warn="true">取得失敗：${esc(s.marketError)}</p>` : ''}${note}
       ${soft.length ? `<p class="pm-callout pm-small" data-warn="true">Bearの売上が市場予想の平均を上回っています（${[...new Set(soft)].join('、')}）。下落シナリオとして強気すぎないか確認してください。</p>` : ''}
       ${rows.length ? table('市場予想との比較', ['年度・項目', '市場予想（平均）', ...keys.map(k => NAMES[k]), 'EPS予想の変化', '出典・PER'], rows)
@@ -441,10 +444,11 @@
     for (const type of ['input', 'change']) $('pmv-inputs').addEventListener(type, change);
     $('pmv-body').addEventListener('click', click);
     $('pmv-consensus').addEventListener('change', e => {
-      if (e.target.id !== 'pmv-basis') return;
-      s.marketBasis = e.target.value || null;
+      if (e.target.id === 'pmv-basis') s.marketBasis = e.target.value || null;
+      else if (e.target.id === 'pmv-proof') s.marketProof = e.target.value.trim();
+      else return;
       renderResults();
-      $('pmv-basis').focus();
+      (e.target.id === 'pmv-basis' && $('pmv-proof') || $('pmv-basis')).focus();
     });
     root.addEventListener('beforeunload', e => { if (s?.dirty) e.preventDefault(); });
   }

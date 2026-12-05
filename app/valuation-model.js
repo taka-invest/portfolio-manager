@@ -184,14 +184,15 @@
   }
 
   /**
-   * Estimates the owner typed or pasted: [{ fiscalYear, epsBasis, revenueM, eps, source, retrievedAt }].
+   * Estimates the owner typed or pasted: [{ ticker, fiscalYear, epsBasis, revenueM, eps, source, retrievedAt }].
    * One bad row refuses the whole list; a missing figure stays missing.
    */
-  function parseEstimates(list, today) {
+  function parseEstimates(list, ticker, today) {
     if (!Array.isArray(list) || !list.length || list.length > 20) throw new Error('1〜20件の配列（[ ] で囲む形式）にしてください');
     return list.map((e, i) => {
       const bad = text => { throw new Error(`${i + 1}件目：${text}`); };
       const has = v => v !== null && v !== undefined, date = String(e?.retrievedAt ?? '');
+      if (e?.ticker !== ticker) bad(`銘柄コード（ticker）が ${ticker} ではありません`);
       if (!Number.isInteger(e?.fiscalYear) || e.fiscalYear < 2000 || e.fiscalYear > 2100) bad('対象の会計年度がありません');
       if (!has(e.revenueM) && !has(e.eps)) bad('売上かEPSを入力してください');
       if (has(e.revenueM) && !(finite(e.revenueM) && e.revenueM > 0)) bad('売上は正の数で入力してください');

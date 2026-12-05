@@ -44,6 +44,10 @@ test('a partly matching EPS history leaves the basis unknown', async () => {
   const { annualConsensus } = await load();
   const out = await annualConsensus('PLTR', upstream({ past: [['2026-09-30', '0.32'], ...GAAP.slice(1)] }));
   assert.deepEqual([out.basis.basis, out.basis.same], [null, 3]);
+  // Three quarters are not enough, and a quarter the SEC data lacks is not matched to its neighbour.
+  (await load()).clearForTest();
+  const few = await annualConsensus('PLTR', upstream({ past: [['2026-11-30', '0.44'], ...GAAP.slice(0, 3)] }));
+  assert.deepEqual([few.basis.basis, few.basis.compared], [null, 3]);
 });
 
 test('limit, no coverage, no key and a failed request are named; the provider message is not passed on', async () => {
@@ -86,11 +90,11 @@ test('revenue is always compared; EPS and PER only on the GAAP basis', () => {
 });
 
 test('typed estimates need a source, a date and the EPS basis; one bad row refuses all', () => {
-  const ok = { fiscalYear: 2028, revenueM: 1000, eps: 1.5, epsBasis: 'GAAP', source: 'IR', retrievedAt: '2026-12-01' };
-  const parse = (...over) => M.parseEstimates(over.map(o => ({ ...ok, ...o })), '2026-12-05');
+  const ok = { ticker: 'ACME', fiscalYear: 2028, revenueM: 1000, eps: 1.5, epsBasis: 'GAAP', source: 'IR', retrievedAt: '2026-12-01' };
+  const parse = (...over) => M.parseEstimates(over.map(o => ({ ...ok, ...o })), 'ACME', '2026-12-05');
   assert.deepEqual([parse({})[0].revenue.avg, parse({ eps: null, epsBasis: null })[0].eps.avg], [1e9, null]);
   for (const [over, why] of [[{ source: ' ' }, /出典/], [{ retrievedAt: '' }, /取得日/], [{ retrievedAt: '2027-01-01' }, /取得日/], [{ epsBasis: null }, /基準/],
-    [{ revenueM: null, eps: null }, /売上かEPS/], [{ revenueM: 0 }, /正の数/], [{ eps: '1.5' }, /数値/], [{ fiscalYear: null }, /会計年度/]])
+    [{ revenueM: null, eps: null }, /売上かEPS/], [{ revenueM: 0 }, /正の数/], [{ eps: '1.5' }, /数値/], [{ fiscalYear: null }, /会計年度/], [{ ticker: 'APP' }, /銘柄コード/], [{ ticker: undefined }, /銘柄コード/]])
     assert.throws(() => parse({}, over), e => why.test(e.message) && e.message.startsWith('2件目'));
-  for (const list of [null, {}, []]) assert.throws(() => M.parseEstimates(list, '2026-12-05'));
+  for (const list of [null, {}, []]) assert.throws(() => M.parseEstimates(list, 'ACME', '2026-12-05'));
 });

@@ -47,19 +47,20 @@ export async function earningsOutlook(ticker, { fetchJson = getJson, apiKey = pr
  * EPS filed with the SEC (`quarters`: [{end, eps}]). Matching numbers are only evidence, so
  * the result is 'estimated' or 'unknown'; 'confirmed' needs a documented source, which no
  * current provider gives. The provider labels a quarter with the calendar quarter end,
- * 0-75 days after the fiscal quarter end.
+ * 0-75 days after the fiscal quarter end. A provider that gives the fiscal quarter end itself
+ * is matched more tightly (`days`), so that a missing quarter never falls on its neighbour.
  */
-export function estimateBasis(epsHistory, quarters) {
+export function estimateBasis(epsHistory, quarters, { days: [from, to] = [-5, 80], need = 3 } = {}) {
   const pairs = (epsHistory ?? []).map(h => {
     const q = (quarters ?? []).find(x => {
       const days = (Date.parse(h.period) - Date.parse(x.end)) / 86400000;
-      return days >= -5 && days <= 80;
+      return days >= from && days <= to;
     });
     return [num(h.epsActual), num(q?.eps)];
-  }).filter(([a, b]) => a !== null && b !== null);
+  }).filter(([a, b]) => a !== null && b !== null).slice(0, 4);
   const same = pairs.filter(([a, b]) => Math.abs(a - b) <= 0.011).length;
   const out = { status: 'unknown', basis: null, compared: pairs.length, same };
-  if (pairs.length < 3) return out;
+  if (pairs.length < need) return out;
   if (same === pairs.length) return { ...out, status: 'estimated', basis: 'GAAP' };
   if (same <= pairs.length - 3) return { ...out, status: 'estimated', basis: 'Non-GAAP' };
   return out;

@@ -187,6 +187,9 @@ test('consensus: fetched on request, compared with the scenarios, never saved', 
   await expect(table).not.toContainText('現在株価のPER');
   await expect(box).not.toContainText('強気すぎないか');
   await page.locator('#pmv-basis').selectOption('GAAP');
+  await expect(table).not.toContainText('現在株価のPER');                          // a choice without a source changes nothing
+  await page.locator('#pmv-proof').fill('提供元の説明');
+  await page.locator('#pmv-proof').press('Tab');
   await expect(table).toContainText('現在株価のPER 20.0倍');
 
   await box.getByText('予想を手入力・JSONで追加').click();
@@ -202,7 +205,7 @@ test('consensus: fetched on request, compared with the scenarios, never saved', 
   await box.getByLabel('JSON', { exact: true }).fill('{');
   await page.getByRole('button', { name: 'JSONを取り込む' }).click();
   await expect(page.locator('#pmv-est-status')).toContainText('JSONの形式');
-  await box.getByLabel('JSON', { exact: true }).fill('[{"fiscalYear":2027,"revenueM":100,"source":"A","retrievedAt":"2026-11-30"}]');
+  await box.getByLabel('JSON', { exact: true }).fill('[{"ticker":"ACME","fiscalYear":2027,"revenueM":100,"source":"A","retrievedAt":"2026-11-30"}]');
   await page.getByRole('button', { name: 'JSONを取り込む' }).click();
   await expect(box).toContainText('Bearの売上が市場予想の平均を上回っています（2027年度）');
 
@@ -210,7 +213,7 @@ test('consensus: fetched on request, compared with the scenarios, never saved', 
   await page.getByLabel('分析の根拠・メモ').fill('x');
   await page.getByRole('button', { name: '保存して履歴に残す' }).click();
   await expect(page.locator('#pmv-save-status')).toHaveText('保存しました。');
-  expect(JSON.stringify(await page.evaluate(() => window.saves))).not.toMatch(/Provider|IR資料|consensus|4000000000|5000000000/);
+  expect(JSON.stringify(await page.evaluate(() => window.saves))).not.toMatch(/Provider|IR資料|提供元の説明|consensus|4000000000|5000000000/);
   expect(await fits(page)).toBe(true);
 });
 

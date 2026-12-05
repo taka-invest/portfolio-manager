@@ -362,10 +362,10 @@ body.light { color-scheme: light; }
 .pmv-fields input, .pmv-fields textarea { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg3); color: var(--text); font: inherit; }
 .pmv-guide { overflow-wrap: anywhere; }
 .pmv-json { display: grid; gap: 4px; margin: 10px 0; font-size: 12px; color: var(--muted); }
-.pmv-json textarea, #pmv-basis { min-width: 0; max-width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg3); color: var(--text); font: inherit; }
+.pmv-json textarea, #pmv-basis, #pmv-proof { min-width: 0; max-width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg3); color: var(--text); font: inherit; }
 #pmv-consensus p { margin: 10px 0; }
 @media (max-width: 700px) {
-  .pmv-json textarea, #pmv-basis { font-size: 16px; }
+  .pmv-json textarea, #pmv-basis, #pmv-proof { font-size: 16px; }
   .pmv-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pmv-card { padding: 10px; }
   .pmv-card strong { font-size: 19px; }

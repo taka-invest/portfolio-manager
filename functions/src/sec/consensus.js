@@ -43,8 +43,8 @@ export async function annualConsensus(ticker, { fetchJson = getJson, apiKey = pr
     if (Array.isArray(past?.quarterlyEarnings)) {
       const { cik } = await resolveCik(ticker, fetchJson);
       const { quarters } = analyzeFacts(await fetchJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`));
-      basis = estimateBasis(past.quarterlyEarnings.slice(0, 4).map(e => ({ period: e.fiscalDateEnding, epsActual: num(e.reportedEPS) })),
-        quarters.map(q => ({ end: q.end, eps: q.epsDiluted })));
+      basis = estimateBasis(past.quarterlyEarnings.slice(0, 6).map(e => ({ period: e.fiscalDateEnding, epsActual: num(e.reportedEPS) })),
+        quarters.map(q => ({ end: q.end, eps: q.epsDiluted })), { days: [-10, 10], need: 4 });
       complete = true;
     }
   } catch { /* the basis stays unknown, so EPS is not compared */ }
