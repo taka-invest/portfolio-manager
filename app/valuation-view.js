@@ -486,9 +486,14 @@
     if (!list.length) return say('保有銘柄と目標配分がありません。', true);
     $('pmv-across').disabled = true;
     say(`${list.length}銘柄の保存した分析と決算データを読み込んでいます…`);
+    if (!root.PMCloud && root.PMCloudReady) await Promise.race([root.PMCloudReady, new Promise(r => setTimeout(r, 5000))]);
+    if (!(await root.PMCloud?.idToken?.().catch(() => null))) {
+      if (mine === comparing) { $('pmv-across').disabled = false; say('保存した分析を読むには、ログインが必要です。「設定・データ管理」からログインしてください。', true); }
+      return undefined;
+    }
     const one = async holding => {
       const saved = await loadSaved(holding.ticker);
-      if (saved.error) return { holding, item: { error: saved.error } };
+      if (saved.error) return { holding, item: { error: saved.payload === null && /新しい版/.test(saved.error) ? saved.error : '保存した分析を読み込めませんでした。' } };
       if (!saved.payload) return { holding, item: { c: null } };          // no analysis: nothing is assumed for it
       const out = await root.PMApi.call(`/api/financials?ticker=${encodeURIComponent(holding.ticker)}&view=valuation`, { kind: '理論株価分析' });
       if (out.error || !out.data?.latest) return { holding, item: { error: out.error ?? 'SECに四半期の売上データがありません。' } };

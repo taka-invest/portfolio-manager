@@ -290,3 +290,23 @@ test('across holdings: saved assumptions only, in yen at today\'s rate, and the 
   await expect(page.locator('#pmv-ticker')).toHaveValue('PLTR');
   await expect(card(page, 'base').locator('strong')).toHaveText(/^\$[\d,.]+$/);
 });
+
+test('across holdings without a login: one message, no request', async ({ page }) => {
+  const calls = [];
+  await page.addInitScript(({ key, state }) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(state));
+    window.PMCloud = { idToken: async () => null, loadValuation: async () => { throw Error('Googleログインが必要です。'); } };
+  }, { key: D.KEY, state: { ...D.blank(), confirmed: true, cash: { jpy: 1e6, usd: 0, extraJpy: 0, extraIncluded: true } } });
+  await page.route('**/*', route => {
+    const u = new URL(route.request().url());
+    if (u.pathname.startsWith('/api/')) calls.push(u.pathname);
+    return u.hostname === '127.0.0.1' && !u.pathname.startsWith('/api/') ? route.continue() : route.fulfill({ status: 503, json: {} });
+  });
+  await page.goto('/portfolio_manager.html#valuation');
+  await page.getByText('保有銘柄の横断比較').click();
+  await page.getByRole('button', { name: '保存した前提で比較する' }).click();
+  await expect(page.locator('#pmv-across-status')).toContainText('ログインが必要です');
+  await expect(page.getByRole('button', { name: '保存した前提で比較する' })).toBeEnabled();
+  await expect(page.locator('#pmv-across-out')).toBeEmpty();
+  expect(calls.filter(c => c === '/api/financials')).toEqual([]);
+});
