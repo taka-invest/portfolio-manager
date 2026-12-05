@@ -351,6 +351,11 @@ test('DCF and reverse DCF: from the filings, recalculated without a request, nev
   await expect(growthField).toHaveAttribute('placeholder', /^Base [\d.]+$/);
   await expect(dcf).toContainText(/\$[\d,.]+（現在株価との差/);
   await expect(dcf).not.toContainText('売上成長率が未入力');
+  // The plan covers a few years only: it is not carried on for ten, it fades to the perpetual growth.
+  await expect(dcf).toContainText(/適用した売上成長率：年[\d.]+%（Baseの計画に連動：年[\d.]+%を\d年、その後10年目に永久成長率3\.0%へ直線で近づけた10年平均）/);
+  const [applied, planned] = (await dcf.textContent()).match(/年([\d.]+)%（Baseの計画に連動：年([\d.]+)%/).slice(1).map(Number);
+  expect(applied).toBeLessThan(planned);
+  await expect(growthField).toHaveAttribute('placeholder', `Base ${applied.toFixed(1)}`);
   await growthField.fill('15');
   await expect(dcf).toContainText(/が10年目より先（永久成長）の分です/);
   await expect(dcf).toContainText(/10年後の売上は今の約4\.0倍です/);
@@ -358,7 +363,7 @@ test('DCF and reverse DCF: from the filings, recalculated without a request, nev
   await assume(page, { bear: '14', base: '24', bull: '29' });                                 // a typed rate is kept
   await expect(dcf).toContainText('適用した売上成長率：年15.0%（手入力）');
   await growthField.fill('');                                                                // cleared: follows the plan again
-  await expect(dcf).toContainText(/適用した売上成長率：年[\d.]+%（Baseの計画に連動）/);
+  await expect(dcf).toContainText(/適用した売上成長率：年[\d.]+%（Baseの計画に連動/);
   await growthField.fill('15');
   await expect(dcf.getByRole('region', { name: '1株あたり価値（割引率×永久成長率）' })).toContainText('$');
   await dcf.getByRole('combobox', { name: '株式報酬' }).selectOption('keep');
