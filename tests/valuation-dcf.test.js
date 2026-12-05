@@ -100,5 +100,5 @@ test('the Base plan is not carried on for the whole forecast: it fades to the pe
   near(F.fadeGrowth(0.2, 3, 3, 0.03), 0.2, 1e-12);                     // the plan covers every year
   near(F.fadeGrowth(0.2, 5, 3, 0.03), 0.2, 1e-12);
   assert.ok(F.fadeGrowth(-0.1, 2, 10, 0.03) > -0.1);                    // below the perpetual growth: it rises to it
-  for (const bad of [[null, 2, 10, 0.03], [0.2, 0, 10, 0.03], [0.2, 2, 2.5, 0.03], [-1, 2, 10, 0.03], [0.2, 2, 10, null]]) assert.equal(F.fadeGrowth(...bad), null);
+  for (const bad of [[null, 2, 10, 0.03], [0.2, 0, 10, 0.03], [0.2, 2, 2.5, 0.03], [0.2, 1.5, 10, 0.03], [-1, 2, 10, 0.03], [0.2, 2, 10, null], [0.2, 2, 10, -1], [1e200, 2, 10, 0.03]]) assert.equal(F.fadeGrowth(...bad), null);
 });

@@ -88,14 +88,17 @@
   /**
    * One average rate for the forecast: the plan's rate for the years it covers, then a straight line down
    * (or up) to the perpetual growth in the last year. A two-year plan is not carried on for ten years.
-   * Returns the average a year over `years` (the same rate if the plan covers them all), or null.
+   * Returns the one constant rate that reaches the same revenue in the last year (the same rate if the plan
+   * covers every year), or null. Revenue and FCF in the years between differ from the path, and so does the value.
    */
   function fadeGrowth(planned, planYears, years, terminal) {
-    if (!finite(planned) || planned <= -1 || !(planYears >= 1) || !(Number.isInteger(years) && years >= 1) || !finite(terminal)) return null;
-    const held = Math.min(Math.round(planYears), years), rest = years - held;
+    const whole = n => Number.isInteger(n) && n >= 1;
+    if (!finite(planned) || planned <= -1 || !whole(planYears) || !whole(years) || !finite(terminal) || terminal <= -1) return null;
+    const held = Math.min(planYears, years), rest = years - held;
     let level = (1 + planned) ** held;
     for (let k = 1; k <= rest; k++) level *= 1 + planned + (terminal - planned) * k / rest;
-    return level > 0 ? level ** (1 / years) - 1 : null;
+    const g = level ** (1 / years) - 1;
+    return finite(level) && level > 0 && finite(g) ? g : null;
   }
 
   /** Implied growth for each number of years and discount rate. */
