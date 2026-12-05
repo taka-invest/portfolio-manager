@@ -561,7 +561,8 @@
       <p>${v.reason ? esc(v.reason) : `<b>${usd(v.price)}</b>${now ? `（現在株価との差 <span class="${cls(v.price / now - 1)}">${pct(v.price / now - 1)}</span>）` : ''}。
         ${v.explicitPv < 0 ? `予測期間${p.years}年のFCFの現在価値はマイナスで、価値はすべて${p.years}年目より先（永久成長）の分です。`
     : `企業価値のうち <b>${plain(v.terminalShare)}</b> が${p.years}年目より先（永久成長）の分です。`}
-        ${p.years}年後の売上は今の約${v.revenueMultiple.toFixed(1)}倍です。`}</p>${warn}
+        ${p.years}年後の売上は今の約${v.revenueMultiple.toFixed(1)}倍です。`}
+      <br><span class="pm-muted pm-small">適用した売上成長率：${fin(p.growth) ? `年${plain(p.growth)}` : '—'}（${d.growthOwn ? '手入力' : 'Baseの計画に連動'}）</span></p>${warn}
       ${v.reason ? '' : table('1株あたり価値（割引率×永久成長率）', ['割引率', ...[-0.01, 0, 0.01].map(x => `永久成長率 ${plain(p.terminal + x)}`)],
     F.valueTable(p).map(r => row([plain(r.discount), ...r.cells.map(x => (x.reason ? '—' : usd(x.price)))])))}`;
     $('pmv-dcf-out').innerHTML = facts + reverse + dcf + `<ul class="pm-muted pm-small">
