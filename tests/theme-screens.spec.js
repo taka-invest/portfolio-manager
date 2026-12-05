@@ -12,7 +12,7 @@ async function stub(page) {
     return route.fulfill({ status: 503, json: {} });
   });
 }
-const routes = ['overview', 'holdings', 'rebalance', 'analysis', 'companies', 'screener', 'market', 'chart', 'research', 'history', 'data-settings'];
+const routes = ['overview', 'holdings', 'rebalance', 'analysis', 'valuation', 'companies', 'screener', 'market', 'chart', 'research', 'history', 'data-settings'];
 
 test('every route reloads cleanly (deep link) in both themes without overflow or page errors', async ({ page }) => {
   await stub(page);

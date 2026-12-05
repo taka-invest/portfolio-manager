@@ -167,3 +167,45 @@ test('research results: the owner can read their own, nobody can write, others c
   await assertFails(getDoc(doc(workspace(OTHER), 'users', OWNER, 'research', 'vix-event-study')));
   await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), 'users', OWNER, 'research', 'vix-event-study')));
 });
+
+const valuation = (extra = {}) => ({ schema: 1, valuationMethod: 'forwardPe', epsBasis: 'GAAP', calculationMode: 'simple', perBasis: 'evalNextFy',
+  fiscalYear: 2027, compression: 0.2, base: {}, scenarios: { bear: {}, base: {}, bull: {} }, ...extra });
+const valuationRef = (db, uid = OWNER, t = 'PLTR') => doc(db, 'users', uid, 'valuations', t);
+const snap = (extra = {}) => ({ schema: 1, createdAt: serverTimestamp(), engineVersion: '1.0.0', extractorVersion: '1.0.0', reason: 'test',
+  source: {}, base: {}, inputs: valuation(), outputs: {}, ...extra });
+
+test('valuations: owner saves with an increasing revision; unknown fields are refused', async () => {
+  const db = workspace(OWNER), write = (payload, revision, extra) => setDoc(valuationRef(db), { payload, revision, updatedAt: serverTimestamp(), ...extra });
+  await assertFails(write(valuation(), 2));
+  await assertSucceeds(write(valuation(), 1));
+  await assertSucceeds(getDoc(valuationRef(db)));
+  await assertFails(write(valuation(), 1));                              // another device saved first
+  await assertSucceeds(write(valuation({ calculationMode: 'detailed' }), 2));
+  await assertFails(write(valuation({ price: 100 }), 3));                // no field for market prices
+  await assertFails(write(valuation({ calculationMode: 'auto' }), 3));
+  await assertFails(write(valuation(), 3, { consensus: {} }));
+  await assertFails(setDoc(valuationRef(db, OWNER, 'not a ticker'), { payload: valuation(), revision: 1, updatedAt: serverTimestamp() }));
+  await assertFails(deleteDoc(valuationRef(db)));
+});
+
+test('valuation history is append-only', async () => {
+  const entry = doc(valuationRef(workspace(OWNER)), 'snapshots', 's1');
+  await assertFails(setDoc(entry, snap({ price: 100 })));
+  await assertFails(setDoc(entry, snap({ createdAt: Timestamp.fromMillis(0) })));
+  await assertSucceeds(setDoc(entry, snap()));
+  await assertFails(updateDoc(entry, { reason: 'rewritten' }));
+  await assertFails(deleteDoc(entry));
+});
+
+test('valuations: nobody else can read or write them', async () => {
+  await env.withSecurityRulesDisabled(async ctx => {
+    await setDoc(valuationRef(ctx.firestore()), { payload: valuation(), revision: 1 });
+    await setDoc(doc(valuationRef(ctx.firestore()), 'snapshots', 's1'), snap());
+  });
+  for (const db of [workspace(OTHER), workspace(STRANGER), env.authenticatedContext(OWNER, anon).firestore(), env.unauthenticatedContext().firestore()]) {
+    await assertFails(getDoc(valuationRef(db)));
+    await assertFails(getDocs(collection(valuationRef(db), 'snapshots')));
+    await assertFails(setDoc(valuationRef(db), { payload: valuation(), revision: 2, updatedAt: serverTimestamp() }));
+    await assertFails(setDoc(doc(valuationRef(db), 'snapshots', 's2'), snap()));
+  }
+});

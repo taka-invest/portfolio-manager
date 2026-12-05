@@ -312,6 +312,7 @@
     <a href="#today" data-pm-view="rebalance" title="売買・リバランス"><span class="pm-nav-symbol" aria-hidden="true">⇄</span><span class="pm-nav-label">売買・リバランス</span></a>
     <p class="pm-nav-caption">RESEARCH</p>
     <a href="#analysis" data-pm-view="analysis" title="個別企業分析"><span class="pm-nav-symbol" aria-hidden="true">◎</span><span class="pm-nav-label">個別企業分析</span></a>
+    <a href="#valuation" data-pm-view="valuation" title="理論株価分析"><span class="pm-nav-symbol" aria-hidden="true">◇</span><span class="pm-nav-label">理論株価分析</span></a>
     <a href="#companies" data-pm-view="companies" title="投資仮説・企業評価"><span class="pm-nav-symbol" aria-hidden="true">◈</span><span class="pm-nav-label">投資仮説・企業評価</span></a>
     <a href="#screener" data-pm-view="screener" title="銘柄スクリーナー"><span class="pm-nav-symbol" aria-hidden="true">☰</span><span class="pm-nav-label">銘柄スクリーナー</span></a>
     <a href="#market" data-pm-view="market" title="市場分析"><span class="pm-nav-symbol" aria-hidden="true">◉</span><span class="pm-nav-label">市場分析</span></a>
@@ -532,6 +533,23 @@
       <a class="btn btn-ghost pm-small" href="research/index.html" target="_blank" rel="noopener">新しいタブで開く ↗</a></div>
     <p class="pm-muted pm-small">旧Stock Analyzerの画面をそのまま移植。数値は修正版のSEC計算（第4四半期の補完・期末日で照合した前年比・通期の重複除去）。保有株数や現金には反映しません。</p>
     <iframe class="pm-legacy-frame" title="個別企業分析（旧Stock Analyzer）" data-src="research/index.html" loading="lazy"></iframe>
+  </section>
+  <section id="valuation" aria-labelledby="valuation-title" hidden>
+    <div class="pm-heading"><h2 id="valuation-title">理論株価分析</h2></div>
+    <p class="pm-muted pm-small">入力した前提が実現した場合の、将来時点の株価を計算します。客観的な適正株価ではありません。保有株数・配分・売買計画は変わりません。</p>
+    <form class="pm-card pm-actions" id="pmv-form" autocomplete="off">
+      <label for="pmv-ticker">銘柄コード</label>
+      <input id="pmv-ticker" list="pmv-tickers" maxlength="10" required placeholder="PLTR">
+      <datalist id="pmv-tickers"></datalist>
+      <button type="submit" class="btn btn-primary">分析する</button>
+    </form>
+    <p id="pmv-status" class="pm-callout" role="status" hidden></p>
+    <div id="pmv-body" hidden>
+      <div id="pmv-summary"></div>
+      <div id="pmv-inputs"></div>
+      <div id="pmv-detail"></div>
+      <div id="pmv-save" class="pm-card"></div>
+    </div>
   </section>
   <section id="screener" aria-labelledby="screener-title" hidden>
     <div class="pm-heading"><h2 id="screener-title">銘柄スクリーナー</h2>
@@ -1062,6 +1080,9 @@
 <script src="app/api.js"></script>
 <script src="app/market-data.js"></script>
 <script src="app/price-chart.js"></script>
+<script src="research/valuation.js"></script>
+<script src="app/valuation-model.js"></script>
+<script src="app/valuation-view.js"></script>
 <script src="app/legacy-frames.js"></script>
 <script src="app/firebase-config.js"></script>
 <script src="app/cloud-sync.js"></script>

@@ -24,6 +24,8 @@ const dayNum = iso => Math.round(Date.parse(iso + 'T00:00:00Z') / DAY);
 const isoOf = n => new Date(n * DAY).toISOString().slice(0, 10);
 const span = f => dayNum(f.end) - dayNum(f.start) + 1;
 
+// Stored with every valuation snapshot. Raise it when extracted figures can change.
+export const EXTRACTOR_VERSION = '1.0.0';
 export const QUARTER = [80, 100];
 export const ANNUAL = [350, 380];
 const within = (d, [a, b]) => d >= a && d <= b;

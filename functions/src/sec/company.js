@@ -1,8 +1,9 @@
 // Corrected company financials from SEC EDGAR companyfacts, plus the "マシャ式"
 // evaluation. Price is optional and always labelled with its source and time.
 import { getJson } from '../sec-gateway.js';
-import { finnhubQuote } from './providers.js';
-import { analyzeFacts } from './financials.js';
+import { finnhubQuote, massiveSplits } from './providers.js';
+import { analyzeFacts, EXTRACTOR_VERSION } from './financials.js';
+import { latestGuidance } from './guidance.js';
 import { evaluate } from './scoring.js';
 import { entrySignals, phaseOf } from './screen.js';
 
@@ -26,14 +27,28 @@ export async function latestPrice(ticker, fetchJson = getJson) {
   }
 }
 
-export async function companyFinancials(ticker, { fetchJson = getJson, now = () => new Date(), withPrice = true } = {}) {
+/**
+ * What the valuation screen needs on top: company guidance candidates and splits since the
+ * latest filing. Either may fail on its own; the failure is returned, not replaced by a guess.
+ */
+async function valuationExtras(ticker, cik, latest, deps) {
+  const attempt = p => p.catch(() => ({ error: '取得に失敗しました' }));
+  const [guidance, splits] = await Promise.all([
+    attempt(latestGuidance(cik, deps)),
+    latest?.filed ? attempt(massiveSplits(ticker, latest.filed, deps).then(list => ({ list, since: latest.filed }))) : { error: '決算書がありません' }
+  ]);
+  return { guidance, splits };
+}
+
+export async function companyFinancials(ticker, { fetchJson = getJson, fetchText, now = () => new Date(), withPrice = true, valuation = false } = {}) {
   const { cik, name } = await resolveCik(ticker, fetchJson);
   const url = `https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`;
   const facts = await fetchJson(url);
   const out = analyzeFacts(facts);
   const quote = withPrice ? await latestPrice(ticker, fetchJson) : null;
+  const extras = valuation ? await valuationExtras(ticker, cik, out.latest, { fetchJson, fetchText }) : {};
   return {
-    ticker, cik, name: facts.entityName ?? name,
+    ticker, cik, name: facts.entityName ?? name, extractorVersion: EXTRACTOR_VERSION, ...extras,
     source: { provider: 'SEC EDGAR XBRL companyfacts', url, retrievedAt: now().toISOString(),
       currency: 'USD', note: 'US-GAAP（USD）提出企業のみ。IFRS/20-F・USD以外は対象外' },
     quote,
